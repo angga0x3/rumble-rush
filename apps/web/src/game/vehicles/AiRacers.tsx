@@ -209,8 +209,9 @@ function AiRacerMesh({ profile, index }: AiRacerMeshProps) {
 export function AiRacers() {
   const phase = useGameStore((s) => s.phase);
   const soloMode = useGameStore((s) => s.soloMode);
+  const isOnline = useGameStore((s) => s.isOnline);
 
-  if (phase === "menu" || soloMode !== "race") return null;
+  if (isOnline || phase === "menu" || phase === "lobby" || soloMode !== "race") return null;
 
   return (
     <group>

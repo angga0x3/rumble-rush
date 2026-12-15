@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useGameStore } from "@/stores/useGameStore";
 import { TitleOverlay } from "@/components/menu/TitleOverlay";
+import { LobbyOverlay } from "@/components/lobby/LobbyOverlay";
 import { SprintDrawer } from "@/components/menu/SprintDrawer";
 import { GameHud } from "@/components/hud/GameHud";
 import { ResultsOverlay } from "@/components/results/ResultsOverlay";
@@ -14,7 +15,7 @@ const GameCanvas = dynamic(
 
 /**
  * Top-level client shell coordinating the client-only WebGL/Rapier viewport
- * with the title overlay, live arcade HUD, results screen, and settings drawer.
+ * with the title overlay, online lobby, live arcade HUD, results screen, and settings drawer.
  */
 export function RumbleRushApp() {
   const isSceneReady = useGameStore((s) => s.isSceneReady);
@@ -35,6 +36,7 @@ export function RumbleRushApp() {
       )}
 
       <TitleOverlay />
+      <LobbyOverlay />
       <GameHud />
       <ResultsOverlay />
       <SprintDrawer />

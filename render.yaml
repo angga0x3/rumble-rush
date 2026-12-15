@@ -1,6 +1,8 @@
-# Render Blueprint for Rumble Rush (Sprint 2 Static Site — free, global CDN, HTTPS, zero cold start)
-# HTTPS is required by mobile browsers for DeviceOrientationEvent (gyroscope tilt steering).
-# In Sprint 5, add a second `runtime: node` web service for `apps/server` (Colyseus WebSocket).
+# Render Blueprint for Rumble Rush (Sprint 5 — Static Site + Colyseus Web Service)
+# - `rumble-rush`: Static Site (free, global CDN, HTTPS — required for mobile gyroscope).
+# - `rumble-rush-server`: Always-on Node Web Service (`0.5c-512mb`, legacy `starter`, ~$7/mo prorated)
+#   running the authoritative Colyseus 0.16 server in Singapore for low latency in Indonesia.
+#   Keep `numInstances: 1` while room state lives in server memory (until Redis scaling).
 services:
   - type: web
     name: rumble-rush
@@ -12,7 +14,27 @@ services:
         value: "22"
       - key: NEXT_TELEMETRY_DISABLED
         value: "1"
+      - key: NEXT_PUBLIC_MULTIPLAYER_URL
+        fromService:
+          type: web
+          name: rumble-rush-server
+          envVarKey: RENDER_EXTERNAL_URL
     headers:
       - path: /_next/static/*
         name: Cache-Control
         value: public, max-age=31536000, immutable
+
+  - type: web
+    name: rumble-rush-server
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    numInstances: 1
+    healthCheckPath: /health
+    buildCommand: npm install -g --force pnpm@12.21.0 && pnpm install --frozen-lockfile --prod=false && pnpm build:server
+    startCommand: ./apps/server/node_modules/.bin/tsx apps/server/src/index.ts
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0

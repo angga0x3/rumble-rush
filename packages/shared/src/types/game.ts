@@ -6,6 +6,8 @@ export type Quat = [number, number, number, number];
 
 export type GameMode = "practice" | "combat-racing";
 export type SoloMode = "race" | "time-trial";
+export type MenuMode = "race" | "time-trial" | "online";
+export type OnlineConnectionStatus = "idle" | "connecting" | "connected" | "error";
 export type AiDifficulty = "easy" | "medium" | "hard";
 export type RaceState = "waiting" | "countdown" | "racing" | "finished";
 export type CameraMode = "chase" | "near" | "hood";
@@ -157,6 +159,7 @@ export interface RacerStanding {
 export interface RaceSummary {
   trackId: string;
   soloMode: SoloMode;
+  isOnline?: boolean;
   difficulty: AiDifficulty;
   vehicleId: VehicleId;
   finalPosition: number;

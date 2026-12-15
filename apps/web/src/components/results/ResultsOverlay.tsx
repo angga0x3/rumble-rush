@@ -44,9 +44,11 @@ export function ResultsOverlay() {
           <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.22em] text-amber-300 sm:text-xs">
             <Flag className="h-4 w-4" />
             <span>
-              {isRace
-                ? `Neon Canyon · Race (${DIFFICULTY_LABELS[summary.difficulty]})`
-                : "Neon Canyon · Time Trial"}
+              {summary.isOnline
+                ? "Neon Canyon · Online Race"
+                : isRace
+                  ? `Neon Canyon · Race (${DIFFICULTY_LABELS[summary.difficulty]})`
+                  : "Neon Canyon · Time Trial"}
             </span>
           </div>
           {summary.isNewBestRace && (
@@ -127,22 +129,24 @@ export function ResultsOverlay() {
               })}
             </ol>
 
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {summary.lapTimesMs.map((ms, idx) => {
-                const isFastest = ms === summary.bestLapMs;
-                return (
-                  <div
-                    key={`lap-${idx}`}
-                    className="rounded-lg bg-slate-900/65 px-2.5 py-2 text-center font-mono text-[11px] tabular-nums"
-                  >
-                    <p className="text-[10px] text-slate-400">Lap {idx + 1}</p>
-                    <p className={isFastest ? "font-bold text-emerald-300" : "text-slate-200"}>
-                      {formatRaceTime(ms)}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
+            {summary.lapTimesMs.length > 0 && (
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {summary.lapTimesMs.map((ms, idx) => {
+                  const isFastest = ms === summary.bestLapMs;
+                  return (
+                    <div
+                      key={`lap-${idx}`}
+                      className="rounded-lg bg-slate-900/65 px-2.5 py-2 text-center font-mono text-[11px] tabular-nums"
+                    >
+                      <p className="text-[10px] text-slate-400">Lap {idx + 1}</p>
+                      <p className={isFastest ? "font-bold text-emerald-300" : "text-slate-200"}>
+                        {formatRaceTime(ms)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -181,7 +185,7 @@ export function ResultsOverlay() {
             className="inline-flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#ff8c1a] font-display text-base font-bold italic uppercase tracking-wider text-[#140d05] transition hover:bg-[#ffa03d]"
           >
             <RotateCcw className="h-4 w-4" />
-            Balapan Lagi
+            {summary.isOnline ? "Quick Match Lagi" : "Balapan Lagi"}
           </button>
           <button
             id="btn-results-menu"

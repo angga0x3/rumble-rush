@@ -29,7 +29,8 @@ export function ThirdPersonCamera() {
   useFrame((state, delta) => {
     const camera = state.camera;
     const dt = Math.min(delta, 0.05);
-    const { phase, cameraMode } = useGameStore.getState();
+    const { phase: rawPhase, cameraMode } = useGameStore.getState();
+    const phase = rawPhase === "lobby" ? "menu" : rawPhase;
     const veh = simulationRuntime.vehicle;
     const [vx, vy, vz] = veh.position;
 

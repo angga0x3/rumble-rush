@@ -48,6 +48,8 @@ export function GameHud() {
   const showTouch = useShowTouchControls();
   const phase = useGameStore((s) => s.phase);
   const soloMode = useGameStore((s) => s.soloMode);
+  const isOnline = useGameStore((s) => s.isOnline);
+  const pingMs = useGameStore((s) => s.pingMs);
   const difficulty = useGameStore((s) => s.difficulty);
   const damageFlashActive = useGameStore((s) => s.damageFlashActive);
   const cameraMode = useGameStore((s) => s.cameraMode);
@@ -63,7 +65,7 @@ export function GameHud() {
 
   if (phase !== "racing" && phase !== "countdown") return null;
 
-  const isRace = soloMode === "race";
+  const isRace = soloMode === "race" || isOnline;
 
   const statusTag = telemetry.isWrecked
     ? { text: "WRECKED", cls: "text-rose-400" }
@@ -152,7 +154,11 @@ export function GameHud() {
                 <p className="whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-400 sm:tracking-[0.2em]">
                   Neon Canyon
                   <span className="hidden sm:inline">
-                    {isRace ? ` · Race · ${DIFFICULTY_LABELS[difficulty]}` : " · Time Trial"}
+                    {isOnline
+                      ? ` · Online${pingMs !== null ? ` · ${pingMs}ms` : ""}`
+                      : isRace
+                        ? ` · Race · ${DIFFICULTY_LABELS[difficulty]}`
+                        : " · Time Trial"}
                   </span>
                 </p>
                 <div className="mt-1 flex items-baseline gap-2.5 font-mono text-xs tabular-nums text-slate-100 sm:gap-3.5 sm:text-sm">
@@ -378,7 +384,7 @@ export function GameHud() {
               <span>
                 <kbd className="font-semibold text-white">SPACE</kbd> Drift
               </span>
-              {isRace && (
+              {isRace && !isOnline && (
                 <span>
                   <kbd className="font-semibold text-[#ffae00]">E</kbd> Senjata
                 </span>

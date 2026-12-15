@@ -38,16 +38,30 @@
 - [x] **AI Combat Taktis**: 7 lawan AI mengambil *pickup* dan menggunakan senjata sesuai situasi & tingkat kesulitan (`Easy / Medium / Hard`)
 - [x] **VFX & HUD Combat**: jejak asap misil, ledakan, serpihan *shield block*, peringatan `MISIL MENDEKAT!`, slot senjata desktop (`E`/`F`), tombol sentuh `FIRE`, serta statistik `K.O.` & `Hit` di layar hasil
 
+### Sprint 5 — Online Infrastructure (6/6)
+- [x] **Server Colyseus 0.16 (`apps/server`)**: Express + `@colyseus/core` + `@colyseus/ws-transport` + `@colyseus/schema` di port `2567` dengan *endpoint* `GET /health` & `GET /rooms`
+- [x] **Room Management (`RaceRoom`)**: mendukung `2–8` pemain per room, *lobby* interaktif (`LobbyOverlay`), ganti kendaraan langsung, status *ready-up*, pergantian host otomatis, serta opsi host **isi slot kosong dengan AI** (balapan tidak akan dimulai jika hanya 1 pemain)
+- [x] **Matchmaking**: **Quick Match** (`joinOrCreate("race")`) dan **Gabung Room lewat Kode** (`joinById`), otomatis mengunci room saat *countdown* dimulai
+- [x] **Protokol WebSocket Tervalidasi Zod**: `PLAYER_INPUT`, `READY`, `SELECT_VEHICLE`, `TOGGLE_BOTS`, `PING`/`PONG` (pengukur *latency* RTT)
+- [x] **Simulasi Authoritative 30 Hz**: `ServerRaceSimulation` berbagi `@rumble-rush/game-logic` (fisika *arcade*, barrier, *boost pad*, checkpoint sekuensial, tabrakan kapsul, klasemen & estimasi finis)
+- [x] **Sinkronisasi State 20 Hz**: *client-side prediction* lokal `60 Hz` dengan rekonsiliasi halus/snap + buffer interpolasi `100 ms` untuk kendaraan lawan di `RemoteRacers`
+
 ## Menjalankan Proyek
 
 ```bash
 pnpm install
 pnpm dev          # Menjalankan web client di port 3000
+pnpm dev:server   # Menjalankan server Colyseus di port 2567 (untuk mode Online)
+pnpm start:server # Menjalankan server Colyseus produksi
 pnpm typecheck    # Cek TypeScript di seluruh workspace
 pnpm lint         # ESLint pada apps/web
-pnpm test         # Unit test Vitest (shared + game-logic)
-pnpm build        # Production build
+pnpm test         # Unit test Vitest (shared + game-logic + server)
+pnpm build        # Production build web client
+pnpm build:server # Cek build server Colyseus
 ```
+
+Untuk menghubungkan web client (misalnya di Render Static Site) ke server multiplayer yang di-host terpisah, atur *environment variable*:
+`NEXT_PUBLIC_MULTIPLAYER_URL=https://<nama-service-server>.onrender.com` (atau `wss://...`; `colyseus.js` otomatis menggunakan `https://` untuk matchmaking dan `wss://` untuk WebSocket).
 
 ## Kontrol
 
@@ -66,12 +80,15 @@ pnpm build        # Production build
 | Ulang Balapan Penuh | `Shift + R` | Menu / layar hasil |
 | Menu | `Esc` | Tombol menu |
 
-## Deploy ke Render (Gratis + HTTPS)
+## Deploy ke Render (Static Site + Colyseus Server)
 
-Repository ini sudah menyertakan [render.yaml](./render.yaml) untuk *deploy* klien Next.js sebagai **Render Static Site** (CDN global, tanpa *cold start*, otomatis **HTTPS** agar *gyroscope* berjalan di HP Android/iOS).
+Repository ini menyertakan [render.yaml](./render.yaml) dengan dua *service*:
 
-* **1-Klik Blueprint:** `https://render.com/deploy?repo=https://github.com/angga0x3/rumble-rush`
-* **Atau manual di Render Dashboard → New + → Static Site:**
-  * **Build Command:** `npm install -g --force pnpm@12.21.0 && pnpm install --frozen-lockfile --prod=false && pnpm build:static`
-  * **Publish Directory:** `apps/web/out`
-  * **Environment Variable:** `NODE_VERSION=22`
+1. **`rumble-rush` (Static Site — gratis):** klien Next.js via CDN global, otomatis **HTTPS** (wajib untuk *gyroscope* di HP Android/iOS), dengan `NEXT_PUBLIC_MULTIPLAYER_URL` terhubung otomatis ke URL publik `rumble-rush-server` (`RENDER_EXTERNAL_URL`, otomatis dipakai `colyseus.js` sebagai `https://` + `wss://`).
+2. **`rumble-rush-server` (Web Service Node — `0.5c-512mb` / ex-Starter, ~$7/bulan prorata):** server Colyseus authoritative di region **Singapore** (1 *instance*, *always-on*, *health check* `/health`, *port* otomatis dari `PORT` Render dengan `HOST=0.0.0.0`).
+
+* **1-Klik / Sync Blueprint:** `https://render.com/deploy?repo=https://github.com/angga0x3/rumble-rush` (jika repo sudah terhubung sebagai Blueprint, Render akan menampilkan perubahan *service* baru saat `main` di-push).
+* **Jika sebelumnya *deploy* manual (bukan Blueprint):** buat **New + → Web Service** (region **Singapore**, plan `0.5c-512mb`, **Health Check Path** `/health`), lalu salin URL `https://*.onrender.com` server ke *env var* `NEXT_PUBLIC_MULTIPLAYER_URL` pada Static Site `rumble-rush` dan klik **Save, rebuild, and deploy**:
+  * **Build Command:** `npm install -g --force pnpm@12.21.0 && pnpm install --frozen-lockfile --prod=false && pnpm build:server`
+  * **Start Command:** `./apps/server/node_modules/.bin/tsx apps/server/src/index.ts`
+  * **Environment Variables:** `NODE_VERSION=22`, `HOST=0.0.0.0`

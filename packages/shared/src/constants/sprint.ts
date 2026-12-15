@@ -47,3 +47,12 @@ export const SPRINT_4_CHECKLIST: readonly SprintChecklistItem[] = [
   { id: "ai-combat", label: "7 lawan AI mengambil pickup & memakai senjata taktis", completed: true },
   { id: "combat-vfx-hud", label: "VFX proyektil/ledakan/perisai, slot senjata & tombol FIRE", completed: true },
 ] as const;
+
+export const SPRINT_5_CHECKLIST: readonly SprintChecklistItem[] = [
+  { id: "colyseus-server", label: "Server Colyseus 0.16 + WebSocket transport & /health", completed: true },
+  { id: "room-mgmt", label: "RaceRoom 2–8 pemain, lobby, ready-up & host AI backfill", completed: true },
+  { id: "matchmaking", label: "Matchmaking Quick Match & gabung lewat kode room", completed: true },
+  { id: "ws-events", label: "Validasi Zod WebSocket input (PLAYER_INPUT, READY, dll.)", completed: true },
+  { id: "server-sim", label: "Simulasi balapan authoritative 30 Hz di server", completed: true },
+  { id: "state-sync", label: "Snapshot 20 Hz, prediksi klien & interpolasi lawan", completed: true },
+] as const;

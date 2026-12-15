@@ -13,9 +13,11 @@ import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { NeonCanyonScene } from "@/game/tracks/NeonCanyonScene";
 import { TestVehicle } from "@/game/vehicles/TestVehicle";
 import { AiRacers } from "@/game/vehicles/AiRacers";
+import { RemoteRacers } from "@/game/vehicles/RemoteRacers";
 import { CombatArena } from "@/game/combat/CombatArena";
 import { VehicleVfx } from "@/game/effects/VehicleVfx";
 import { ThirdPersonCamera } from "@/game/camera/ThirdPersonCamera";
+import { multiplayerClient } from "@/multiplayer/MultiplayerClient";
 import { useGameStore } from "@/stores/useGameStore";
 
 interface ErrorBoundaryState {
@@ -91,6 +93,7 @@ function SceneWorld() {
         <AiRacers />
       </Physics>
 
+      <RemoteRacers />
       <CombatArena />
       <VehicleVfx />
       <ThirdPersonCamera />
@@ -100,7 +103,7 @@ function SceneWorld() {
 
 /**
  * Root 3D viewport component wrapping React Three Fiber, Drei, Rapier 3D, and pooled VFX.
- * Bridges the standalone `inputManager` and `simulationRuntime` (throttled HUD + one-shot events).
+ * Bridges the standalone `inputManager`, `simulationRuntime`, and Colyseus `multiplayerClient`.
  */
 export function GameCanvas() {
   const phase = useGameStore((s) => s.phase);
@@ -130,22 +133,150 @@ export function GameCanvas() {
       }
     };
 
+    let onlineLapTimes: number[] = [];
+
     useGameStore.getState().hydrateRecords();
 
     inputManager.setHandlers({
-      onRespawnCheckpoint: () => simulationRuntime.requestRespawnAtCheckpoint(),
-      onRestartRace: () => useGameStore.getState().restartRace(),
+      onRespawnCheckpoint: () => {
+        if (!simulationRuntime.isOnline) {
+          simulationRuntime.requestRespawnAtCheckpoint();
+        }
+      },
+      onRestartRace: () => {
+        if (!useGameStore.getState().isOnline) {
+          useGameStore.getState().restartRace();
+        }
+      },
       onCycleCamera: () => useGameStore.getState().cycleCameraMode(),
       onToggleDebug: () => useGameStore.getState().togglePhysicsDebug(),
       onToggleMenu: () => useGameStore.getState().toggleMenu(),
       onUseWeapon: () => {
-        simulationRuntime.usePlayerWeapon();
+        if (!simulationRuntime.isOnline) {
+          simulationRuntime.usePlayerWeapon();
+        }
       },
     });
     const detachInput = inputManager.attach(window);
     const unsubHud = simulationRuntime.subscribeHud((snapshot) => {
       useGameStore.getState().setTelemetry(snapshot);
     });
+
+    simulationRuntime.setOnlineInputSender((msg) => {
+      multiplayerClient.sendInput(msg);
+    });
+
+    multiplayerClient.setCallbacks({
+      onLobbyState: (lobby, sessionId) => {
+        if (lobby.raceState === "countdown") {
+          onlineLapTimes = [];
+        }
+        useGameStore.getState().setOnlineLobbyState(lobby, sessionId);
+      },
+      onSnapshot: (snapshot, sessionId, receivedAtMs) => {
+        const res = simulationRuntime.applyOnlineSnapshot(snapshot, sessionId, receivedAtMs);
+        if (res.rosterChanged) {
+          useGameStore.getState().setRemoteRoster(res.roster);
+        }
+        const store = useGameStore.getState();
+        if (store.isOnline && snapshot.raceState === "countdown" && store.phase !== "countdown") {
+          store.setPhase("countdown");
+        } else if (store.isOnline && snapshot.raceState === "racing" && store.phase !== "racing") {
+          store.setPhase("racing");
+        }
+      },
+      onRaceEvent: (ev, sessionId) => {
+        const store = useGameStore.getState();
+        switch (ev.type) {
+          case "COUNTDOWN_TICK":
+            if (ev.value > 0) {
+              store.setPhase("countdown");
+              store.setCountdownBanner(String(ev.value));
+            } else {
+              store.setCountdownBanner("GO!");
+              schedule(() => useGameStore.getState().setCountdownBanner(null), 850);
+            }
+            break;
+          case "RACE_START":
+            store.setPhase("racing");
+            break;
+          case "CHECKPOINT":
+            if (ev.sessionId === sessionId) {
+              flash(
+                `CP ${String(ev.index).padStart(2, "0")}/${String(ev.total).padStart(2, "0")}`,
+                "cyan",
+                formatRaceTime(ev.lapTimeMs),
+                950,
+              );
+            }
+            break;
+          case "LAP_COMPLETE":
+            if (ev.sessionId === sessionId) {
+              onlineLapTimes = [...onlineLapTimes, ev.lapTimeMs];
+              const nextLap = ev.completedLap + 1;
+              if (ev.completedLap < simulationRuntime.totalLaps) {
+                flash(
+                  nextLap === simulationRuntime.totalLaps
+                    ? "FINAL LAP!"
+                    : `LAP ${nextLap}/${simulationRuntime.totalLaps}`,
+                  ev.isBest ? "emerald" : "amber",
+                  `Lap ${ev.completedLap}: ${formatRaceTime(ev.lapTimeMs)}`,
+                  1900,
+                );
+              }
+            }
+            break;
+          case "BOOST_PAD":
+            if (ev.sessionId === sessionId) {
+              flash("BOOST PAD", "cyan", undefined, 650);
+            }
+            break;
+          case "RACE_FINISH": {
+            const standings = ev.standings.map((row) => ({
+              ...row,
+              isPlayer: row.id === sessionId,
+            }));
+            const me = standings.find((r) => r.isPlayer);
+            const totalTimeMs = me?.finishTimeMs ?? ev.totalTimeMs;
+            const bestLapMs =
+              onlineLapTimes.length > 0 ? Math.min(...onlineLapTimes) : totalTimeMs;
+            store.setRaceSummary({
+              trackId: simulationRuntime.track.id,
+              soloMode: "race",
+              isOnline: true,
+              difficulty: "medium",
+              vehicleId: store.selectedVehicleId,
+              finalPosition: me?.position ?? standings.length,
+              totalRacers: standings.length,
+              totalTimeMs,
+              bestLapMs,
+              lapTimesMs: onlineLapTimes,
+              wrecks: me?.wrecks ?? 0,
+              hitsLanded: 0,
+              takedowns: me?.takedowns ?? 0,
+              standings,
+              isNewBestRace: false,
+              isNewBestLap: false,
+              finishedAtIso: new Date().toISOString(),
+            });
+            store.setPhase("finished");
+            break;
+          }
+          case "ROOM_NOTICE":
+            flash("INFO ROOM", "amber", ev.message, 1500);
+            break;
+          default:
+            break;
+        }
+      },
+      onPing: (rttMs) => {
+        useGameStore.getState().setPingMs(rttMs);
+      },
+      onDisconnected: (_code, reason) => {
+        useGameStore.getState().handleOnlineDisconnected(reason);
+      },
+    });
+
     const unsubEvents = simulationRuntime.subscribeEvents((event) => {
       const store = useGameStore.getState();
       switch (event.type) {
@@ -267,6 +398,8 @@ export function GameCanvas() {
       timers.forEach((id) => window.clearTimeout(id));
       detachInput();
       gyroController.detach();
+      simulationRuntime.setOnlineInputSender(null);
+      multiplayerClient.setCallbacks(null);
       unsubHud();
       unsubEvents();
     };

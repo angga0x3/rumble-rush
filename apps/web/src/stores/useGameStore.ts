@@ -6,8 +6,11 @@ import {
   type CameraMode,
   type GyroPermissionState,
   type HudTelemetry,
+  type LobbyStateMessage,
+  type MenuMode,
   type MobileControlMode,
   type MobileControlSettings,
+  type OnlineConnectionStatus,
   type QualityPreset,
   type RaceSummary,
   type SoloMode,
@@ -15,9 +18,14 @@ import {
   type VehicleId,
 } from "@rumble-rush/shared";
 import { clamp } from "@rumble-rush/game-logic";
-import { simulationRuntime, type RuntimePhase } from "@/game/engine/SimulationRuntime";
+import {
+  simulationRuntime,
+  type RemoteRosterEntry,
+  type RuntimePhase,
+} from "@/game/engine/SimulationRuntime";
 import { inputManager } from "@/game/engine/InputManager";
 import { gyroController } from "@/game/engine/GyroController";
+import { multiplayerClient } from "@/multiplayer/MultiplayerClient";
 
 export type AppPhase = RuntimePhase;
 
@@ -30,7 +38,28 @@ export interface BannerFlash {
 
 const CAMERA_ORDER: readonly CameraMode[] = ["chase", "near", "hood"];
 const MOBILE_SETTINGS_KEY = "rumble-rush:settings:mobile:v1";
+const PROFILE_NAME_KEY = "rumble-rush:profile:name:v1";
 let flashSeq = 1;
+
+function loadProfileName(): string {
+  if (typeof window === "undefined") return "RACER";
+  try {
+    const raw = window.localStorage.getItem(PROFILE_NAME_KEY)?.trim();
+    if (raw) return raw.slice(0, 18);
+  } catch {
+    // Ignore storage errors
+  }
+  return "RACER";
+}
+
+function saveProfileName(name: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PROFILE_NAME_KEY, name.slice(0, 18));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadMobileSettings(): MobileControlSettings {
   if (typeof window === "undefined") return { ...DEFAULT_MOBILE_CONTROLS };
@@ -80,7 +109,16 @@ function syncEngineMobileSettings(settings: MobileControlSettings): void {
 
 interface GameStoreState {
   phase: AppPhase;
+  menuMode: MenuMode;
   soloMode: SoloMode;
+  isOnline: boolean;
+  onlineStatus: OnlineConnectionStatus;
+  onlineError: string | null;
+  onlineSessionId: string | null;
+  lobbyState: LobbyStateMessage | null;
+  remoteRoster: RemoteRosterEntry[];
+  pingMs: number | null;
+  playerName: string;
   difficulty: AiDifficulty;
   selectedVehicleId: VehicleId;
   cameraMode: CameraMode;
@@ -98,11 +136,22 @@ interface GameStoreState {
   telemetry: HudTelemetry;
 
   hydrateRecords: () => void;
+  setMenuMode: (mode: MenuMode) => void;
   setSoloMode: (mode: SoloMode) => void;
+  setPlayerName: (name: string) => void;
   setDifficulty: (difficulty: AiDifficulty) => void;
   selectVehicle: (id: VehicleId) => void;
   startRace: () => void;
   restartRace: () => void;
+  joinQuickMatch: () => Promise<void>;
+  joinRoomByCode: (roomId: string) => Promise<void>;
+  toggleOnlineReady: () => void;
+  toggleOnlineBots: (enabled: boolean) => void;
+  leaveOnlineRoom: () => Promise<void>;
+  setOnlineLobbyState: (lobby: LobbyStateMessage, sessionId: string) => void;
+  setRemoteRoster: (roster: RemoteRosterEntry[]) => void;
+  setPingMs: (rttMs: number | null) => void;
+  handleOnlineDisconnected: (message?: string) => void;
   returnToMenu: () => void;
   toggleMenu: () => void;
   setPhase: (phase: AppPhase) => void;
@@ -126,7 +175,16 @@ interface GameStoreState {
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   phase: "menu",
+  menuMode: "race",
   soloMode: "race",
+  isOnline: false,
+  onlineStatus: "idle",
+  onlineError: null,
+  onlineSessionId: null,
+  lobbyState: null,
+  remoteRoster: [],
+  pingMs: null,
+  playerName: "RACER",
   difficulty: "medium",
   selectedVehicleId: DEFAULT_TEST_VEHICLE.id,
   cameraMode: "chase",
@@ -146,6 +204,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   hydrateRecords: () => {
     const record = simulationRuntime.hydrateRecords();
     const savedMobile = loadMobileSettings();
+    const savedName = loadProfileName();
     let initialGyro: GyroPermissionState = "idle";
     if (!gyroController.isSupported() || !gyroController.isSecureContext()) {
       initialGyro = "unsupported";
@@ -155,11 +214,34 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
     }
     syncEngineMobileSettings(savedMobile);
-    set({ personalBest: record, mobileControls: savedMobile, gyroPermission: initialGyro });
+    set({
+      personalBest: record,
+      mobileControls: savedMobile,
+      playerName: savedName,
+      gyroPermission: initialGyro,
+    });
+  },
+  setMenuMode: (menuMode) => {
+    if (menuMode === "race" || menuMode === "time-trial") {
+      simulationRuntime.setSoloMode(menuMode);
+      set({
+        menuMode,
+        soloMode: menuMode,
+        onlineError: null,
+        telemetry: simulationRuntime.getHudSnapshot(),
+      });
+    } else {
+      set({ menuMode, onlineError: null });
+    }
   },
   setSoloMode: (soloMode) => {
     simulationRuntime.setSoloMode(soloMode);
-    set({ soloMode, telemetry: simulationRuntime.getHudSnapshot() });
+    set({ soloMode, menuMode: soloMode, telemetry: simulationRuntime.getHudSnapshot() });
+  },
+  setPlayerName: (raw) => {
+    const cleaned = raw.slice(0, 18);
+    saveProfileName(cleaned);
+    set({ playerName: cleaned });
   },
   setDifficulty: (difficulty) => {
     simulationRuntime.setDifficulty(difficulty);
@@ -167,12 +249,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
   selectVehicle: (id) => {
     simulationRuntime.setVehicle(id);
+    if (get().isOnline && get().phase === "lobby") {
+      multiplayerClient.sendSelectVehicle(id);
+    }
     set({ selectedVehicleId: id });
   },
   startRace: () => {
+    if (get().menuMode === "online") {
+      void get().joinQuickMatch();
+      return;
+    }
+    if (get().isOnline) {
+      void multiplayerClient.leave(true);
+      simulationRuntime.exitOnlineMode();
+    }
     simulationRuntime.beginRaceCountdown();
     set({
       phase: "countdown",
+      isOnline: false,
+      lobbyState: null,
+      remoteRoster: [],
       showChecklistDrawer: false,
       damageFlashActive: false,
       raceSummary: null,
@@ -182,6 +278,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
   restartRace: () => {
+    if (get().isOnline) {
+      void get().leaveOnlineRoom().then(() => get().joinQuickMatch());
+      return;
+    }
     simulationRuntime.beginRaceCountdown();
     set({
       phase: "countdown",
@@ -193,35 +293,151 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       telemetry: simulationRuntime.getHudSnapshot(),
     });
   },
+  joinQuickMatch: async () => {
+    const { playerName, selectedVehicleId } = get();
+    set({ onlineStatus: "connecting", onlineError: null, raceSummary: null });
+    try {
+      const { sessionId } = await multiplayerClient.quickMatch(playerName, selectedVehicleId);
+      simulationRuntime.enterOnlineLobby(sessionId);
+      set({
+        isOnline: true,
+        phase: "lobby",
+        onlineStatus: "connected",
+        onlineSessionId: sessionId,
+        onlineError: null,
+        remoteRoster: [],
+        showChecklistDrawer: false,
+        damageFlashActive: false,
+        countdownBanner: null,
+        bannerFlash: null,
+        telemetry: simulationRuntime.getHudSnapshot(),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? `Gagal terhubung ke server multiplayer: ${err.message}`
+          : "Gagal terhubung ke server multiplayer. Pastikan server port 2567 aktif.";
+      set({ onlineStatus: "error", onlineError: msg, isOnline: false });
+    }
+  },
+  joinRoomByCode: async (roomId) => {
+    const { playerName, selectedVehicleId } = get();
+    set({ onlineStatus: "connecting", onlineError: null, raceSummary: null });
+    try {
+      const { sessionId } = await multiplayerClient.joinByRoomId(
+        roomId,
+        playerName,
+        selectedVehicleId,
+      );
+      simulationRuntime.enterOnlineLobby(sessionId);
+      set({
+        isOnline: true,
+        phase: "lobby",
+        onlineStatus: "connected",
+        onlineSessionId: sessionId,
+        onlineError: null,
+        remoteRoster: [],
+        showChecklistDrawer: false,
+        damageFlashActive: false,
+        countdownBanner: null,
+        bannerFlash: null,
+        telemetry: simulationRuntime.getHudSnapshot(),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? `Tidak bisa masuk room: ${err.message}`
+          : "Kode room tidak ditemukan atau sudah dimulai.";
+      set({ onlineStatus: "error", onlineError: msg, isOnline: false });
+    }
+  },
+  toggleOnlineReady: () => {
+    multiplayerClient.sendReady();
+  },
+  toggleOnlineBots: (enabled) => {
+    multiplayerClient.sendToggleBots(enabled);
+  },
+  leaveOnlineRoom: async () => {
+    await multiplayerClient.leave(true);
+    simulationRuntime.exitOnlineMode();
+    set({
+      phase: "menu",
+      isOnline: false,
+      onlineStatus: "idle",
+      onlineSessionId: null,
+      onlineError: null,
+      lobbyState: null,
+      remoteRoster: [],
+      pingMs: null,
+      countdownBanner: null,
+      bannerFlash: null,
+      damageFlashActive: false,
+      raceSummary: null,
+    });
+  },
+  setOnlineLobbyState: (lobbyState, sessionId) => {
+    const nextPhase =
+      lobbyState.raceState === "waiting"
+        ? "lobby"
+        : lobbyState.raceState === "countdown"
+          ? "countdown"
+          : lobbyState.raceState === "racing"
+            ? "racing"
+            : "finished";
+    set((state) => ({
+      lobbyState,
+      onlineSessionId: sessionId,
+      phase: state.isOnline ? nextPhase : state.phase,
+    }));
+  },
+  setRemoteRoster: (remoteRoster) => set({ remoteRoster }),
+  setPingMs: (pingMs) => set({ pingMs }),
+  handleOnlineDisconnected: (message) => {
+    simulationRuntime.exitOnlineMode();
+    set({
+      phase: "menu",
+      menuMode: "online",
+      isOnline: false,
+      onlineStatus: message ? "error" : "idle",
+      onlineError: message ?? "Koneksi ke room multiplayer terputus.",
+      onlineSessionId: null,
+      lobbyState: null,
+      remoteRoster: [],
+      pingMs: null,
+      countdownBanner: null,
+      bannerFlash: null,
+      damageFlashActive: false,
+    });
+  },
   returnToMenu: () => {
+    if (get().isOnline) {
+      void get().leaveOnlineRoom();
+      return;
+    }
     simulationRuntime.returnToMenu();
     set({ phase: "menu", countdownBanner: null, bannerFlash: null, damageFlashActive: false });
   },
-  toggleMenu: () =>
-    set((state) => {
-      if (state.phase === "racing" || state.phase === "countdown") {
-        simulationRuntime.returnToMenu();
-        return {
-          phase: "menu",
-          countdownBanner: null,
-          bannerFlash: null,
-          damageFlashActive: false,
-          showChecklistDrawer: false,
-        };
+  toggleMenu: () => {
+    const state = get();
+    if (state.isOnline) {
+      if (state.phase === "racing" || state.phase === "countdown" || state.phase === "lobby") {
+        void state.leaveOnlineRoom();
       }
-      if (state.phase === "menu") {
-        simulationRuntime.beginRaceCountdown();
-        return {
-          phase: "countdown",
-          showChecklistDrawer: false,
-          damageFlashActive: false,
-          raceSummary: null,
-          countdownBanner: "3",
-          telemetry: simulationRuntime.getHudSnapshot(),
-        };
-      }
-      return state;
-    }),
+      return;
+    }
+    if (state.phase === "racing" || state.phase === "countdown") {
+      simulationRuntime.returnToMenu();
+      set({
+        phase: "menu",
+        countdownBanner: null,
+        bannerFlash: null,
+        damageFlashActive: false,
+        showChecklistDrawer: false,
+      });
+    } else if (state.phase === "menu") {
+      state.startRace();
+    }
+  },
   setPhase: (phase) => set({ phase }),
   setDamageFlashActive: (damageFlashActive) => set({ damageFlashActive }),
   setCountdownBanner: (countdownBanner) => set({ countdownBanner }),
@@ -279,6 +495,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setSceneReady: (isSceneReady) => set({ isSceneReady }),
   setTelemetry: (telemetry) => set({ telemetry }),
   requestRespawn: () => {
-    simulationRuntime.requestRespawnAtCheckpoint();
+    if (!get().isOnline) {
+      simulationRuntime.requestRespawnAtCheckpoint();
+    }
   },
 }));

@@ -12,6 +12,7 @@ import {
   type DriftTier,
   type HudTelemetry,
   type PlayerInputMessage,
+  type RaceSnapshot,
   type RaceSummary,
   type RacerStanding,
   type SoloMode,
@@ -28,6 +29,7 @@ import {
   computeArcadeGear,
   computeArcadeVehicleStep,
   computeRaceProgressScore,
+  computeReconciliationCorrection,
   computeWallImpactDamage,
   decideAiWeaponUse,
   evaluateCheckpointProgress,
@@ -45,6 +47,7 @@ import {
   type LockedTarget,
   type NearbyRacer,
   type RacerProgressEntry,
+  type TimedPose,
 } from "@rumble-rush/game-logic";
 import { inputManager } from "./InputManager";
 
@@ -207,7 +210,24 @@ export type GameEvent =
   | { type: "RACE_START" }
   | { type: "RACE_FINISH"; summary: RaceSummary };
 
-export type RuntimePhase = "menu" | "countdown" | "racing" | "finished";
+export interface RemoteRacerRuntime {
+  sessionId: string;
+  name: string;
+  vehicleId: VehicleId;
+  accentColor: string;
+  isBot: boolean;
+  buffer: TimedPose[];
+  latestX: number;
+  latestZ: number;
+  isWrecked: boolean;
+}
+
+export type RemoteRosterEntry = Pick<
+  RemoteRacerRuntime,
+  "sessionId" | "name" | "vehicleId" | "accentColor" | "isBot"
+>;
+
+export type RuntimePhase = "menu" | "lobby" | "countdown" | "racing" | "finished";
 
 type HudListener = (snapshot: HudTelemetry) => void;
 type EventListener = (event: GameEvent) => void;
@@ -251,21 +271,29 @@ function savePersonalBest(record: TrackPersonalBest): void {
 
 /**
  * Standalone simulation engine completely separated from React's render lifecycle.
- * Coordinates the player vehicle, up to 7 spline-following AI rivals, pairwise capsule
- * collisions, durability/wreck/respawn, live standings, timers, and VFX event pub/sub.
+ * Coordinates the player vehicle, up to 7 offline AI rivals, Sprint 4 combat pools,
+ * or Sprint 5 Colyseus online prediction/reconciliation & interpolated remote racers.
  */
 export class SimulationRuntime {
   public readonly track: GeneratedTrack = getNeonCanyonTrack();
   public stats: VehicleStats = DEFAULT_TEST_VEHICLE;
   public soloMode: SoloMode = "race";
   public difficulty: AiDifficulty = "medium";
+  public isOnline = false;
+  public localSessionId: string | null = null;
   public readonly vehicle: MutableVehicleRuntime;
   public opponents: MutableAiRacer[] = [];
+  public readonly remoteRacers = new Map<string, RemoteRacerRuntime>();
   public readonly pickups: MutablePickupState[];
   public readonly missiles: MutableMissile[];
   public readonly mines: MutableMine[];
   public lockedTarget: LockedTarget | null = null;
   public incomingMissileWarning = false;
+
+  private pendingReconcile: { x: number; z: number } | null = null;
+  private inputSendAccum = 0;
+  private inputSendCallback: ((msg: PlayerInputMessage) => void) | null = null;
+  private onlineTotalRacers = 1;
 
   public phase: RuntimePhase = "menu";
   public checkpointIndex = 0;
@@ -515,6 +543,11 @@ export class SimulationRuntime {
   }
 
   public beginRaceCountdown(): void {
+    this.isOnline = false;
+    this.localSessionId = null;
+    this.remoteRacers.clear();
+    this.pendingReconcile = null;
+    this.inputSendAccum = 0;
     this.phase = "countdown";
     this.countdownRemaining = COUNTDOWN_DURATION_S;
     this.countdownValue = 3;
@@ -549,6 +582,184 @@ export class SimulationRuntime {
     this.emitHudSnapshot();
   }
 
+  public setOnlineInputSender(cb: ((msg: PlayerInputMessage) => void) | null): void {
+    this.inputSendCallback = cb;
+  }
+
+  public enterOnlineLobby(sessionId: string): void {
+    this.isOnline = true;
+    this.localSessionId = sessionId;
+    this.phase = "lobby";
+    this.opponents = [];
+    this.remoteRacers.clear();
+    this.pendingReconcile = null;
+    this.inputSendAccum = 0;
+    this.onlineTotalRacers = 1;
+    this.checkpointIndex = 0;
+    this.lap = 1;
+    this.racePosition = 1;
+    this.playerWrecks = 0;
+    this.vehicle.hitsLanded = 0;
+    this.vehicle.takedowns = 0;
+    this.raceTimeMs = 0;
+    this.currentLapMs = 0;
+    this.lapTimesMs = [];
+    this.bestLapMs = null;
+    this.wrongWayTimer = 0;
+    this.vehicle.isWrongWay = false;
+    this.vehicle.wreckTimer = 0;
+    this.vehicle.invulnerableTimer = 0;
+    this.resetCombatArena(false);
+    this.queueTeleport(this.getMenuSpawnTransform(), true, true);
+    this.emitHudSnapshot();
+  }
+
+  public exitOnlineMode(): void {
+    this.isOnline = false;
+    this.localSessionId = null;
+    this.remoteRacers.clear();
+    this.pendingReconcile = null;
+    this.inputSendAccum = 0;
+    this.onlineTotalRacers = 1;
+    this.returnToMenu();
+  }
+
+  public applyOnlineSnapshot(
+    snapshot: RaceSnapshot,
+    mySessionId: string,
+    receivedAtMs: number,
+  ): { rosterChanged: boolean; roster: RemoteRosterEntry[] } {
+    if (!this.isOnline) {
+      return { rosterChanged: false, roster: [] };
+    }
+
+    this.localSessionId = mySessionId;
+    this.onlineTotalRacers = Math.max(1, snapshot.players.length);
+    this.raceTimeMs = snapshot.raceTimeMs;
+    this.countdownValue = snapshot.countdownValue;
+
+    const prevPhase = this.phase;
+    const nextPhase: RuntimePhase =
+      snapshot.raceState === "waiting"
+        ? "lobby"
+        : snapshot.raceState === "countdown"
+          ? "countdown"
+          : snapshot.raceState === "racing"
+            ? "racing"
+            : "finished";
+    this.phase = nextPhase;
+
+    const seen = new Set<string>();
+    let rosterChanged = false;
+
+    for (const p of snapshot.players) {
+      if (p.sessionId === mySessionId) {
+        this.lap = p.lap;
+        this.checkpointIndex = p.checkpoint;
+        this.racePosition = p.racePosition;
+        this.vehicle.durability = p.durability;
+        this.vehicle.maxDurability = p.maxDurability;
+        this.vehicle.boost = p.boost;
+        this.vehicle.wreckTimer = p.isWrecked ? Math.max(this.vehicle.wreckTimer, 0.5) : 0;
+        this.vehicle.invulnerableTimer = p.isInvulnerable
+          ? Math.max(this.vehicle.invulnerableTimer, 0.3)
+          : 0;
+
+        if (nextPhase === "countdown" && (prevPhase === "lobby" || prevPhase === "menu")) {
+          this.queueTeleport({ position: [p.position[0], 0.08, p.position[2]], yaw: p.yaw }, true, true);
+        } else if (nextPhase === "countdown") {
+          const dist = Math.hypot(
+            p.position[0] - this.vehicle.position[0],
+            p.position[2] - this.vehicle.position[2],
+          );
+          if (dist > 0.35) {
+            this.queueTeleport({ position: [p.position[0], 0.08, p.position[2]], yaw: p.yaw }, true, true);
+          }
+        } else if (nextPhase === "racing") {
+          const corr = computeReconciliationCorrection(
+            this.vehicle.position[0],
+            this.vehicle.position[2],
+            p.position[0],
+            p.position[2],
+          );
+          if (corr.mode === "snap") {
+            this.queueTeleport({ position: [p.position[0], 0.08, p.position[2]], yaw: p.yaw }, false, false);
+          } else if (corr.mode === "blend") {
+            this.pendingReconcile = { x: corr.x, z: corr.z };
+            this.vehicle.vx += (p.vx - this.vehicle.vx) * 0.2;
+            this.vehicle.vz += (p.vz - this.vehicle.vz) * 0.2;
+          }
+        }
+        continue;
+      }
+
+      seen.add(p.sessionId);
+      let remote = this.remoteRacers.get(p.sessionId);
+      if (!remote) {
+        remote = {
+          sessionId: p.sessionId,
+          name: p.name,
+          vehicleId: p.vehicleId,
+          accentColor: p.accentColor,
+          isBot: p.isBot,
+          buffer: [],
+          latestX: p.position[0],
+          latestZ: p.position[2],
+          isWrecked: p.isWrecked,
+        };
+        this.remoteRacers.set(p.sessionId, remote);
+        rosterChanged = true;
+      } else if (remote.vehicleId !== p.vehicleId || remote.name !== p.name) {
+        remote.vehicleId = p.vehicleId;
+        remote.name = p.name;
+        rosterChanged = true;
+      }
+
+      remote.latestX = p.position[0];
+      remote.latestZ = p.position[2];
+      remote.isWrecked = p.isWrecked;
+      remote.buffer.push({
+        timeMs: receivedAtMs,
+        x: p.position[0],
+        y: p.position[1],
+        z: p.position[2],
+        yaw: p.yaw,
+        speed: p.speed,
+        steerVisual: p.steerVisual,
+        isBoosting: p.isBoosting,
+        isDrifting: p.isDrifting,
+        isWrecked: p.isWrecked,
+        isInvulnerable: p.isInvulnerable,
+        durability: p.durability,
+        lap: p.lap,
+        racePosition: p.racePosition,
+      });
+      if (remote.buffer.length > 20) {
+        remote.buffer.shift();
+      }
+    }
+
+    for (const id of Array.from(this.remoteRacers.keys())) {
+      if (!seen.has(id)) {
+        this.remoteRacers.delete(id);
+        rosterChanged = true;
+      }
+    }
+
+    this.emitHudSnapshot();
+
+    const roster: RemoteRosterEntry[] = rosterChanged
+      ? Array.from(this.remoteRacers.values()).map((r) => ({
+          sessionId: r.sessionId,
+          name: r.name,
+          vehicleId: r.vehicleId,
+          accentColor: r.accentColor,
+          isBot: r.isBot,
+        }))
+      : [];
+    return { rosterChanged, roster };
+  }
+
   public returnToMenu(): void {
     this.phase = "menu";
     this.wrongWayTimer = 0;
@@ -557,12 +768,13 @@ export class SimulationRuntime {
     this.vehicle.invulnerableTimer = 0;
     this.resetCombatArena(false);
     this.opponents = [];
+    this.remoteRacers.clear();
     this.queueTeleport(this.getMenuSpawnTransform(), true, true);
     this.emitHudSnapshot();
   }
 
   public requestRespawnAtCheckpoint(): void {
-    if (this.phase === "menu") return;
+    if (this.isOnline || this.phase === "menu" || this.phase === "lobby") return;
     this.wrongWayTimer = 0;
     const restoreHp = this.vehicle.wreckTimer > 0;
     const spawn = this.getCheckpointSpawnTransform();
@@ -626,7 +838,7 @@ export class SimulationRuntime {
   }
 
   private isDamageEnabled(): boolean {
-    return this.soloMode === "race" && this.phase === "racing";
+    return !this.isOnline && this.soloMode === "race" && this.phase === "racing";
   }
 
   private applyPlayerDamage(amount: number, ignoreCooldown = false): DamageOutcome {
@@ -712,7 +924,7 @@ export class SimulationRuntime {
   }
 
   public onCheckpointSensor(index: number): void {
-    if (this.phase !== "racing" || this.vehicle.wreckTimer > 0) return;
+    if (this.isOnline || this.phase !== "racing" || this.vehicle.wreckTimer > 0) return;
     const progress = advanceCheckpointByIndex(
       index,
       this.track.checkpoints.length,
@@ -723,7 +935,7 @@ export class SimulationRuntime {
   }
 
   public onBoostPadSensor(padId: string): void {
-    if (this.phase !== "racing" || this.vehicle.wreckTimer > 0) return;
+    if (this.isOnline || this.phase !== "racing" || this.vehicle.wreckTimer > 0) return;
     const last = this.boostPadCooldowns.get(padId) ?? -10;
     if (this.clockSeconds - last < 1.1) return;
     this.boostPadCooldowns.set(padId, this.clockSeconds);
@@ -739,7 +951,7 @@ export class SimulationRuntime {
   }
 
   public onWallImpact(speedMs: number): void {
-    if (this.phase !== "racing") return;
+    if (this.isOnline || this.phase !== "racing") return;
     if (speedMs < 9) return;
     if (this.clockSeconds - this.lastWallImpactAt < 0.1) return;
     this.lastWallImpactAt = this.clockSeconds;
@@ -1674,8 +1886,8 @@ export class SimulationRuntime {
       this.playerDamageCooldown = Math.max(0, this.playerDamageCooldown - safeDt);
     }
 
-    // Handle 3-2-1-GO countdown
-    if (this.phase === "countdown") {
+    // Handle offline 3-2-1-GO countdown (online countdown is server-authoritative)
+    if (!this.isOnline && this.phase === "countdown") {
       this.countdownRemaining -= safeDt;
       const nextInt = Math.max(0, Math.ceil(this.countdownRemaining));
       if (nextInt !== this.countdownValue && nextInt > 0) {
@@ -1692,8 +1904,8 @@ export class SimulationRuntime {
       }
     }
 
-    // Auto-respawn player after wreck timer expires
-    if (this.phase === "racing" && this.vehicle.wreckTimer > 0) {
+    // Auto-respawn player after wreck timer expires (offline only)
+    if (!this.isOnline && this.phase === "racing" && this.vehicle.wreckTimer > 0) {
       this.vehicle.wreckTimer = Math.max(0, this.vehicle.wreckTimer - safeDt);
       if (this.vehicle.wreckTimer <= 0) {
         this.queueTeleport(this.getCheckpointSpawnTransform(), false, true);
@@ -1766,10 +1978,16 @@ export class SimulationRuntime {
     this.vehicle.isDrifting = result.isDrifting && !isWrecked;
     this.vehicle.lookBack = canDrive && rawInput.lookBack;
 
-    // Step AI rivals, resolve 8-car pairwise collisions, and step combat pickups/weapons
-    this.stepOpponents(safeDt);
-    const collisionPos = this.resolveAllVehicleCollisions();
-    this.stepCombat(safeDt);
+    let collisionPos: { x: number; z: number } | null = null;
+    if (!this.isOnline) {
+      // Step offline AI rivals, resolve 8-car pairwise collisions, and step combat pickups/weapons
+      this.stepOpponents(safeDt);
+      collisionPos = this.resolveAllVehicleCollisions();
+      this.stepCombat(safeDt);
+    } else if (this.pendingReconcile) {
+      collisionPos = this.pendingReconcile;
+      this.pendingReconcile = null;
+    }
 
     const targetDriftDir = this.vehicle.isDrifting ? Math.sign(activeInput.steering) : 0;
     this.vehicle.driftDirection +=
@@ -1795,10 +2013,6 @@ export class SimulationRuntime {
     this.cameraShake += (baselineShake - this.cameraShake) * (1 - Math.exp(-11 * safeDt));
 
     if (this.phase === "racing") {
-      const dtMs = safeDt * 1000;
-      this.raceTimeMs += dtMs;
-      this.currentLapMs += dtMs;
-
       const proj = projectOntoTrack(
         this.track,
         this.vehicle.position[0],
@@ -1814,29 +2028,45 @@ export class SimulationRuntime {
       }
       this.vehicle.isWrongWay = this.wrongWayTimer > 0.65;
 
-      if (!isWrecked) {
-        const fallback = evaluateCheckpointProgress(
-          this.vehicle.position,
-          this.track.checkpoints,
-          this.checkpointIndex,
-          this.lap,
-        );
-        this.applyCheckpointProgress(fallback);
-      }
+      if (!this.isOnline) {
+        const dtMs = safeDt * 1000;
+        this.raceTimeMs += dtMs;
+        this.currentLapMs += dtMs;
 
-      if (this.opponents.length > 0 && this.tick % 3 === 0) {
-        this.updateStandings();
+        if (!isWrecked) {
+          const fallback = evaluateCheckpointProgress(
+            this.vehicle.position,
+            this.track.checkpoints,
+            this.checkpointIndex,
+            this.lap,
+          );
+          this.applyCheckpointProgress(fallback);
+        }
+
+        if (this.opponents.length > 0 && this.tick % 3 === 0) {
+          this.updateStandings();
+        }
       }
     } else {
       this.vehicle.isWrongWay = false;
     }
 
-    if (body.y < -12) {
+    if (!this.isOnline && body.y < -12) {
       this.requestRespawnAtCheckpoint();
     }
 
     this.tick += 1;
     this.inputSequence += 1;
+
+    // Stream validated player inputs to authoritative Colyseus server at 30 Hz
+    if (this.isOnline && (this.phase === "countdown" || this.phase === "racing")) {
+      this.inputSendAccum += safeDt;
+      const sendInterval = 1 / RACE_CONFIG.tickRate;
+      if (this.inputSendAccum >= sendInterval) {
+        this.inputSendAccum %= sendInterval;
+        this.inputSendCallback?.(this.getLatestInputMessage());
+      }
+    }
 
     this.hudAccumulator += safeDt;
     if (this.hudAccumulator >= HUD_SYNC_INTERVAL) {
@@ -1861,14 +2091,30 @@ export class SimulationRuntime {
       tick: this.tick,
       throttle: input.throttle,
       steering: input.steering,
-      brake: input.throttle < 0 || input.drift,
+      brake: input.throttle < 0,
       boost: input.boost,
+      drift: input.drift,
     };
   }
 
   public getHudSnapshot(): HudTelemetry {
     const forwardKmh = this.vehicle.forwardSpeed * WORLD_CONFIG.kmhPerMeterPerSecond;
     const speedMs = Math.hypot(this.vehicle.vx, this.vehicle.vz);
+    const minimapOpponents = this.isOnline
+      ? Array.from(this.remoteRacers.values()).map((r) => ({
+          id: r.sessionId,
+          x: r.latestX,
+          z: r.latestZ,
+          color: r.accentColor,
+          isWrecked: r.isWrecked,
+        }))
+      : this.opponents.map((ai) => ({
+          id: ai.profile.id,
+          x: ai.position[0],
+          z: ai.position[2],
+          color: ai.profile.livery.accent,
+          isWrecked: ai.wreckTimer > 0,
+        }));
     return {
       speedKmh: Math.round(speedMs * WORLD_CONFIG.kmhPerMeterPerSecond),
       speedMs,
@@ -1888,7 +2134,7 @@ export class SimulationRuntime {
       miniTurboRemaining: this.vehicle.miniTurboRemaining,
       steering: this.vehicle.steerVisual,
       racePosition: this.racePosition,
-      totalRacers: 1 + this.opponents.length,
+      totalRacers: this.isOnline ? this.onlineTotalRacers : 1 + this.opponents.length,
       checkpointIndex: this.checkpointIndex,
       checkpointCount: this.track.checkpoints.length,
       lap: this.lap,
@@ -1901,13 +2147,7 @@ export class SimulationRuntime {
       progressRatio: this.progressRatio,
       position: [this.vehicle.position[0], this.vehicle.position[1], this.vehicle.position[2]],
       headingRad: this.vehicle.yaw,
-      opponents: this.opponents.map((ai) => ({
-        id: ai.profile.id,
-        x: ai.position[0],
-        z: ai.position[2],
-        color: ai.profile.livery.accent,
-        isWrecked: ai.wreckTimer > 0,
-      })),
+      opponents: minimapOpponents,
       weapon: this.vehicle.weapon,
       weaponCooldown: this.vehicle.weaponCooldown,
       weaponCooldownMax: this.vehicle.weaponCooldownMax,

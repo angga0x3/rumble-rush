@@ -21,6 +21,7 @@ const MINE_SLOTS = Array.from({ length: COMBAT_CONFIG.maxActiveMines }, (_, i) =
 export function CombatArena() {
   const phase = useGameStore((s) => s.phase);
   const soloMode = useGameStore((s) => s.soloMode);
+  const isOnline = useGameStore((s) => s.isOnline);
 
   const pickupRefs = useRef<Array<THREE.Group | null>>([]);
   const pickupInnerRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -32,7 +33,7 @@ export function CombatArena() {
   const pickups = simulationRuntime.pickups;
 
   useFrame((state, delta) => {
-    if (phase === "menu" || soloMode !== "race") return;
+    if (isOnline || phase === "menu" || phase === "lobby" || soloMode !== "race") return;
     const t = state.clock.elapsedTime;
     const dt = Math.min(delta, 0.05);
 
@@ -109,7 +110,7 @@ export function CombatArena() {
     }
   });
 
-  if (phase === "menu" || soloMode !== "race") return null;
+  if (isOnline || phase === "menu" || phase === "lobby" || soloMode !== "race") return null;
 
   return (
     <group>

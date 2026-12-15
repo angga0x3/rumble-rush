@@ -63,6 +63,7 @@ function TouchPad({ id, channel, label, className, children }: TouchPadProps) {
 export function TouchControls() {
   const showTouch = useShowTouchControls();
   const soloMode = useGameStore((s) => s.soloMode);
+  const isOnline = useGameStore((s) => s.isOnline);
   const mobileControls = useGameStore((s) => s.mobileControls);
   const weapon = useGameStore((s) => s.telemetry.weapon);
   const cooldown = useGameStore((s) => s.telemetry.weaponCooldown);
@@ -112,7 +113,7 @@ export function TouchControls() {
 
       {/* Right-hand pedals + drift / boost / weapon fire / mobile rear-view */}
       <div className="pointer-events-auto flex flex-col items-end gap-2.5">
-        {soloMode === "race" && (
+        {soloMode === "race" && !isOnline && (
           <button
             id="touch-fire"
             type="button"

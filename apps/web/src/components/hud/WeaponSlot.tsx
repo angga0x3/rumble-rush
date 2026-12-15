@@ -19,6 +19,7 @@ export const WEAPON_ICONS: Record<WeaponType, typeof Crosshair> = {
  */
 export function WeaponSlot() {
   const soloMode = useGameStore((s) => s.soloMode);
+  const isOnline = useGameStore((s) => s.isOnline);
   const phase = useGameStore((s) => s.phase);
   const weapon = useGameStore((s) => s.telemetry.weapon);
   const cooldown = useGameStore((s) => s.telemetry.weaponCooldown);
@@ -29,7 +30,7 @@ export function WeaponSlot() {
   const lockedTargetDistance = useGameStore((s) => s.telemetry.lockedTargetDistance);
   const isWrecked = useGameStore((s) => s.telemetry.isWrecked);
 
-  if (soloMode !== "race" || (phase !== "racing" && phase !== "countdown")) return null;
+  if (isOnline || soloMode !== "race" || (phase !== "racing" && phase !== "countdown")) return null;
 
   const cfg = weapon ? WEAPONS[weapon] : null;
   const Icon = weapon ? WEAPON_ICONS[weapon] : null;
