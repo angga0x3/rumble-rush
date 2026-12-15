@@ -3,6 +3,8 @@ export type Vec3 = [number, number, number];
 export type Quat = [number, number, number, number];
 
 export type GameMode = "practice" | "combat-racing";
+export type SoloMode = "race" | "time-trial";
+export type AiDifficulty = "easy" | "medium" | "hard";
 export type RaceState = "waiting" | "countdown" | "racing" | "finished";
 export type CameraMode = "chase" | "near" | "hood";
 export type QualityPreset = "high" | "medium" | "low";
@@ -81,12 +83,24 @@ export interface TrackMetadata {
   roadWidth: number;
 }
 
+export interface MinimapRacer {
+  id: string;
+  x: number;
+  z: number;
+  color: string;
+  isWrecked: boolean;
+}
+
 export interface HudTelemetry {
   speedKmh: number;
   speedMs: number;
   gear: string;
   boost: number;
   durability: number;
+  maxDurability: number;
+  wreckTimer: number;
+  isWrecked: boolean;
+  isInvulnerable: boolean;
   isGrounded: boolean;
   isBoosting: boolean;
   isDrifting: boolean;
@@ -95,6 +109,8 @@ export interface HudTelemetry {
   driftTier: DriftTier;
   miniTurboRemaining: number;
   steering: number;
+  racePosition: number; // 1..8
+  totalRacers: number;
   checkpointIndex: number;
   checkpointCount: number;
   lap: number;
@@ -107,15 +123,35 @@ export interface HudTelemetry {
   progressRatio: number; // 0..1 along current lap
   position: Vec3;
   headingRad: number;
+  opponents: MinimapRacer[];
   tick: number;
+}
+
+export interface RacerStanding {
+  id: string;
+  name: string;
+  vehicleId: VehicleId;
+  isPlayer: boolean;
+  position: number;
+  finishTimeMs: number | null;
+  estimated: boolean;
+  lap: number;
+  wrecks: number;
+  accentColor: string;
 }
 
 export interface RaceSummary {
   trackId: string;
+  soloMode: SoloMode;
+  difficulty: AiDifficulty;
   vehicleId: VehicleId;
+  finalPosition: number;
+  totalRacers: number;
   totalTimeMs: number;
   bestLapMs: number;
   lapTimesMs: number[];
+  wrecks: number;
+  standings: RacerStanding[];
   isNewBestRace: boolean;
   isNewBestLap: boolean;
   finishedAtIso: string;
@@ -124,8 +160,88 @@ export interface RaceSummary {
 export interface TrackPersonalBest {
   bestRaceMs: number | null;
   bestLapMs: number | null;
+  bestPosition: number | null;
   bestVehicleId: VehicleId | null;
 }
+
+export interface AiRacerProfile {
+  id: string;
+  name: string;
+  vehicleId: VehicleId;
+  /** Preferred lateral lane offset from centerline in meters. */
+  preferredLane: number;
+  /** Base skill multiplier (0.86..1.04), scaled further by AiDifficulty. */
+  skill: number;
+  /** How aggressively this bot triggers nitro on straights (0..1). */
+  aggression: number;
+  livery: VehicleLivery;
+}
+
+export const AI_ROSTER: readonly AiRacerProfile[] = [
+  {
+    id: "ai-kairo",
+    name: "KAIRO",
+    vehicleId: "rs-04-viper",
+    preferredLane: -3.2,
+    skill: 1.0,
+    aggression: 0.85,
+    livery: { primary: "#1d4ed8", secondary: "#0f172a", accent: "#38bdf8", emissive: "#38bdf8" },
+  },
+  {
+    id: "ai-nova",
+    name: "NOVA",
+    vehicleId: "vx-01-striker",
+    preferredLane: 3.4,
+    skill: 0.96,
+    aggression: 0.72,
+    livery: { primary: "#be123c", secondary: "#18181b", accent: "#fda4af", emissive: "#fb7185" },
+  },
+  {
+    id: "ai-titan-rex",
+    name: "DRAKE",
+    vehicleId: "mk-07-titan",
+    preferredLane: -5.4,
+    skill: 0.93,
+    aggression: 0.9,
+    livery: { primary: "#3f6212", secondary: "#18181b", accent: "#bef264", emissive: "#a3e635" },
+  },
+  {
+    id: "ai-sora",
+    name: "SORA",
+    vehicleId: "rs-04-viper",
+    preferredLane: 0.4,
+    skill: 0.91,
+    aggression: 0.65,
+    livery: { primary: "#eab308", secondary: "#1c1917", accent: "#18181b", emissive: "#fde047" },
+  },
+  {
+    id: "ai-vex",
+    name: "VEX",
+    vehicleId: "vx-01-striker",
+    preferredLane: 5.5,
+    skill: 0.88,
+    aggression: 0.78,
+    livery: { primary: "#475569", secondary: "#0f172a", accent: "#f97316", emissive: "#fb923c" },
+  },
+  {
+    id: "ai-lyra",
+    name: "LYRA",
+    vehicleId: "vx-01-striker",
+    preferredLane: -1.4,
+    skill: 0.86,
+    aggression: 0.58,
+    livery: { primary: "#0e7490", secondary: "#0f172a", accent: "#67e8f9", emissive: "#22d3ee" },
+  },
+  {
+    id: "ai-blitz",
+    name: "BLITZ",
+    vehicleId: "mk-07-titan",
+    preferredLane: 2.2,
+    skill: 0.83,
+    aggression: 0.62,
+    livery: { primary: "#9a3412", secondary: "#1c1917", accent: "#fde68a", emissive: "#fbbf24" },
+  },
+] as const;
 
 export const VEHICLE_CATALOG: readonly VehicleStats[] = [
   {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AI_ROSTER,
   ClientMessageSchema,
   DEFAULT_TEST_VEHICLE,
   RACE_CONFIG,
@@ -8,17 +9,24 @@ import {
   getVehicleById,
 } from "@rumble-rush/shared";
 import {
+  AI_DIFFICULTY_SCALE,
   advanceCheckpointByIndex,
+  computeAiControlInput,
   computeArcadeGear,
   computeArcadeVehicleStep,
   computeGyroSteering,
   computeJoystickAxis,
+  computeRaceProgressScore,
+  computeWallImpactDamage,
   distanceToTrackCenterline,
   evaluateCheckpointProgress,
   extractRawTiltDeg,
+  formatOrdinal,
   formatRaceTime,
   getNeonCanyonTrack,
   projectOntoTrack,
+  rankRacers,
+  resolveVehiclePairCollision,
   sanitizeControlInput,
 } from "../src";
 
@@ -349,5 +357,309 @@ describe("mobile analog joystick & gyroscope steering", () => {
     expect(Math.hypot(diagonal.knobX, diagonal.knobY)).toBeCloseTo(40, 4);
     expect(diagonal.x).toBeGreaterThan(0.65);
     expect(diagonal.x).toBeLessThan(0.75);
+  });
+});
+
+describe("vehicle collision & damage", () => {
+  it("ignores distant and wrecked vehicles", () => {
+    const farA = {
+      id: "a",
+      x: 0,
+      z: 0,
+      yaw: 0,
+      vx: 20,
+      vz: 0,
+      mass: 1150,
+      isWrecked: false,
+      isInvulnerable: false,
+    };
+    const farB = { ...farA, id: "b", x: 10, vx: 0 };
+    expect(resolveVehiclePairCollision(farA, farB)).toBeNull();
+
+    const wreckedB = { ...farA, id: "b", x: 1.2, vx: 0, isWrecked: true };
+    expect(resolveVehiclePairCollision({ ...farA }, wreckedB)).toBeNull();
+  });
+
+  it("separates overlapping cars, bounces velocities, and scales ram damage by mass", () => {
+    const titan = {
+      id: "titan",
+      x: 0,
+      z: 0,
+      yaw: 0,
+      vx: 22,
+      vz: 0,
+      mass: getVehicleById("mk-07-titan").mass,
+      isWrecked: false,
+      isInvulnerable: false,
+    };
+    const viper = {
+      id: "viper",
+      x: 1.5,
+      z: 0,
+      yaw: 0,
+      vx: 0,
+      vz: 0,
+      mass: getVehicleById("rs-04-viper").mass,
+      isWrecked: false,
+      isInvulnerable: false,
+    };
+
+    const outcome = resolveVehiclePairCollision(titan, viper);
+    expect(outcome).not.toBeNull();
+    expect(viper.x - titan.x).toBeGreaterThanOrEqual(2.1);
+    expect(viper.vx).toBeGreaterThan(0);
+    expect(titan.vx).toBeLessThan(22);
+    expect(outcome!.closingSpeed).toBeCloseTo(22, 4);
+    expect(outcome!.damageToB).toBeGreaterThan(outcome!.damageToA);
+    expect(outcome!.damageToA).toBeGreaterThan(0);
+  });
+
+  it("deals zero ram damage to invulnerable vehicles while still separating them", () => {
+    const shielded = {
+      id: "a",
+      x: 0,
+      z: 0,
+      yaw: 0,
+      vx: 25,
+      vz: 0,
+      mass: 1150,
+      isWrecked: false,
+      isInvulnerable: true,
+    };
+    const rival = {
+      id: "b",
+      x: 1.4,
+      z: 0,
+      yaw: 0,
+      vx: 0,
+      vz: 0,
+      mass: 1150,
+      isWrecked: false,
+      isInvulnerable: false,
+    };
+
+    const outcome = resolveVehiclePairCollision(shielded, rival);
+    expect(outcome).not.toBeNull();
+    expect(outcome!.damageToA).toBe(0);
+    expect(outcome!.damageToB).toBeGreaterThan(0);
+    expect(rival.x - shielded.x).toBeGreaterThanOrEqual(2.1);
+  });
+
+  it("applies wall impact damage only at high speed and softens it for heavier armor", () => {
+    expect(computeWallImpactDamage(10, 1150)).toBe(0);
+    expect(computeWallImpactDamage(17.9, 980)).toBe(0);
+
+    const viperDmg = computeWallImpactDamage(45, getVehicleById("rs-04-viper").mass);
+    const titanDmg = computeWallImpactDamage(45, getVehicleById("mk-07-titan").mass);
+    expect(viperDmg).toBeGreaterThan(titanDmg);
+    expect(titanDmg).toBeGreaterThan(0);
+  });
+});
+
+describe("race standings, start-line wrap guard & ordinals", () => {
+  it("guards against start-line wrap-around on checkpoint 0", () => {
+    const behindStart = computeRaceProgressScore({
+      id: "grid-p5",
+      lap: 1,
+      checkpointIndex: 0,
+      checkpointCount: 10,
+      progressRatio: 0.98,
+      totalLength: 1200,
+      finished: false,
+      finishTimeMs: null,
+    });
+    const aheadStart = computeRaceProgressScore({
+      id: "leader",
+      lap: 1,
+      checkpointIndex: 0,
+      checkpointCount: 10,
+      progressRatio: 0.05,
+      totalLength: 1200,
+      finished: false,
+      finishTimeMs: null,
+    });
+    expect(behindStart).toBeLessThan(0);
+    expect(behindStart).toBeLessThan(aheadStart);
+  });
+
+  it("ranks all 8 interpolated starting grid slots strictly from 1st to 8th (player slot 4 = 5th)", () => {
+    const track = getNeonCanyonTrack();
+    const entries = track.startingGrid.map((slot) => {
+      const proj = projectOntoTrack(track, slot.position[0], slot.position[2], slot.yaw);
+      return {
+        id: `slot-${slot.slot}`,
+        lap: 1,
+        checkpointIndex: 0,
+        checkpointCount: track.checkpoints.length,
+        progressRatio: proj.progressRatio,
+        totalLength: track.totalLength,
+        finished: false,
+        finishTimeMs: null,
+      };
+    });
+    const ranks = rankRacers(entries);
+    for (let slot = 0; slot < 8; slot++) {
+      expect(ranks.get(`slot-${slot}`)).toBe(slot + 1);
+    }
+  });
+
+  it("ranks finished racers ahead of unfinished racers ordered by finish time", () => {
+    const ranks = rankRacers([
+      {
+        id: "late-lap3",
+        lap: 3,
+        checkpointIndex: 9,
+        checkpointCount: 10,
+        progressRatio: 0.99,
+        totalLength: 1200,
+        finished: false,
+        finishTimeMs: null,
+      },
+      {
+        id: "fin-second",
+        lap: 3,
+        checkpointIndex: 0,
+        checkpointCount: 10,
+        progressRatio: 0.01,
+        totalLength: 1200,
+        finished: true,
+        finishTimeMs: 91200,
+      },
+      {
+        id: "fin-first",
+        lap: 3,
+        checkpointIndex: 0,
+        checkpointCount: 10,
+        progressRatio: 0.0,
+        totalLength: 1200,
+        finished: true,
+        finishTimeMs: 89500,
+      },
+      {
+        id: "grid-start",
+        lap: 1,
+        checkpointIndex: 0,
+        checkpointCount: 10,
+        progressRatio: 0.97,
+        totalLength: 1200,
+        finished: false,
+        finishTimeMs: null,
+      },
+    ]);
+
+    expect(ranks.get("fin-first")).toBe(1);
+    expect(ranks.get("fin-second")).toBe(2);
+    expect(ranks.get("late-lap3")).toBe(3);
+    expect(ranks.get("grid-start")).toBe(4);
+  });
+
+  it("formats ordinal race positions cleanly", () => {
+    expect(formatOrdinal(1)).toBe("1ST");
+    expect(formatOrdinal(2)).toBe("2ND");
+    expect(formatOrdinal(3)).toBe("3RD");
+    expect(formatOrdinal(4)).toBe("4TH");
+    expect(formatOrdinal(8)).toBe("8TH");
+    expect(formatOrdinal(11)).toBe("11TH");
+    expect(formatOrdinal(12)).toBe("12TH");
+    expect(formatOrdinal(13)).toBe("13TH");
+    expect(formatOrdinal(21)).toBe("21ST");
+  });
+});
+
+describe("AI roster & spline-following driver", () => {
+  it("defines 7 unique AI rivals for an 8-car grid", () => {
+    expect(AI_ROSTER).toHaveLength(RACE_CONFIG.maxPlayers - 1);
+    expect(new Set(AI_ROSTER.map((r) => r.id)).size).toBe(7);
+    expect(new Set(AI_ROSTER.map((r) => r.name)).size).toBe(7);
+  });
+
+  it("steers into an upcoming bend, avoids a rival ahead, and scales pace by difficulty", () => {
+    const track = getNeonCanyonTrack();
+    const n = track.samples.length;
+
+    // Locate a sample whose look-ahead point sits clearly to the right of its tangent
+    let bendIdx = 0;
+    for (let i = 0; i < n; i++) {
+      const curr = track.samples[i]!;
+      const next = track.samples[(i + 1) % n]!;
+      const ahead = track.samples[(i + 5) % n]!;
+      const yaw = Math.atan2(-(next.position[0] - curr.position[0]), -(next.position[2] - curr.position[2]));
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      const localRight = (ahead.position[0] - curr.position[0]) * rx + (ahead.position[2] - curr.position[2]) * rz;
+      if (localRight > 3) {
+        bendIdx = i;
+        break;
+      }
+    }
+
+    const curr = track.samples[bendIdx]!;
+    const next = track.samples[(bendIdx + 1) % n]!;
+    const yaw = Math.atan2(-(next.position[0] - curr.position[0]), -(next.position[2] - curr.position[2]));
+
+    const baseParams = {
+      track,
+      selfId: "ai-test",
+      sampleIndex: bendIdx,
+      x: curr.position[0],
+      z: curr.position[2],
+      yaw,
+      speedMs: 25,
+      boost: 100,
+      preferredLane: 0,
+      skill: 1,
+      difficulty: "medium" as const,
+      aggression: 0.7,
+      gapToPlayerMeters: 0,
+      nearbyRacers: [] as const,
+      laneWave: 0,
+    };
+
+    const rightTurn = computeAiControlInput(baseParams);
+    expect(rightTurn.input.steering).toBeGreaterThan(0);
+
+    // Rival slightly ahead on the right nudges steering leftward on a straight
+    const s0 = track.samples[0]!;
+    const s1 = track.samples[1]!;
+    const sYaw = Math.atan2(-(s1.position[0] - s0.position[0]), -(s1.position[2] - s0.position[2]));
+    const fx = -Math.sin(sYaw);
+    const fz = -Math.cos(sYaw);
+    const rx = Math.cos(sYaw);
+    const rz = -Math.sin(sYaw);
+
+    const straightClear = computeAiControlInput({
+      ...baseParams,
+      sampleIndex: 0,
+      x: s0.position[0],
+      z: s0.position[2],
+      yaw: sYaw,
+      nearbyRacers: [],
+    });
+    const straightBlockedRight = computeAiControlInput({
+      ...baseParams,
+      sampleIndex: 0,
+      x: s0.position[0],
+      z: s0.position[2],
+      yaw: sYaw,
+      nearbyRacers: [
+        {
+          id: "player",
+          x: s0.position[0] + fx * 10 + rx * 0.5,
+          z: s0.position[2] + fz * 10 + rz * 0.5,
+          isWrecked: false,
+        },
+      ],
+    });
+    expect(straightBlockedRight.input.steering).toBeLessThan(straightClear.input.steering);
+
+    // Difficulty scaling strictly increases paceMultiplier
+    const easy = computeAiControlInput({ ...baseParams, difficulty: "easy" });
+    const medium = computeAiControlInput({ ...baseParams, difficulty: "medium" });
+    const hard = computeAiControlInput({ ...baseParams, difficulty: "hard" });
+    expect(easy.paceMultiplier).toBeCloseTo(AI_DIFFICULTY_SCALE.easy, 4);
+    expect(medium.paceMultiplier).toBeCloseTo(AI_DIFFICULTY_SCALE.medium, 4);
+    expect(hard.paceMultiplier).toBeCloseTo(AI_DIFFICULTY_SCALE.hard, 4);
+    expect(hard.paceMultiplier).toBeGreaterThan(medium.paceMultiplier);
+    expect(medium.paceMultiplier).toBeGreaterThan(easy.paceMultiplier);
   });
 });

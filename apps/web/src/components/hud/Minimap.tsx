@@ -9,12 +9,13 @@ const PAD = 14;
 
 /**
  * Compact SVG circuit minimap generated directly from the shared Neon Canyon spline,
- * showing the finish line, turbo boost pads, next active checkpoint, and player arrow.
+ * showing the finish line, turbo boost pads, next active checkpoint, AI rivals, and player arrow.
  */
 export function Minimap() {
   const position = useGameStore((s) => s.telemetry.position);
   const headingRad = useGameStore((s) => s.telemetry.headingRad);
   const checkpointIndex = useGameStore((s) => s.telemetry.checkpointIndex);
+  const opponents = useGameStore((s) => s.telemetry.opponents);
 
   const track = simulationRuntime.track;
 
@@ -80,6 +81,22 @@ export function Minimap() {
         ))}
         <circle cx={projected.finishSvg[0]} cy={projected.finishSvg[1]} r={3} fill="#ff9f1c" />
         <circle cx={nextCp[0]} cy={nextCp[1]} r={3.8} fill="#00e5ff" />
+        {opponents.map((rival) => {
+          const [ox, oy] = projected.toSvg(rival.x, rival.z);
+          return (
+            <circle
+              key={rival.id}
+              data-testid={`minimap-rival-${rival.id}`}
+              cx={ox}
+              cy={oy}
+              r={2.8}
+              fill={rival.color}
+              opacity={rival.isWrecked ? 0.35 : 0.95}
+              stroke="#0c141d"
+              strokeWidth={0.8}
+            />
+          );
+        })}
         <g transform={`translate(${carX.toFixed(1)}, ${carY.toFixed(1)}) rotate(${carDeg.toFixed(1)})`}>
           <polygon points="0,-6 4.5,5 0,2.5 -4.5,5" fill="#ffffff" />
         </g>

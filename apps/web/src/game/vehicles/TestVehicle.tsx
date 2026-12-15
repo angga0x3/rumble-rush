@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   CuboidCollider,
   RigidBody,
+  useBeforePhysicsStep,
   useRapier,
   type CollisionEnterPayload,
   type RapierRigidBody,
 } from "@react-three/rapier";
 import * as THREE from "three";
-import { getVehicleById } from "@rumble-rush/shared";
+import { PHYSICS_CONFIG, getVehicleById } from "@rumble-rush/shared";
 import { inputManager } from "@/game/engine/InputManager";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { useGameStore } from "@/stores/useGameStore";
@@ -85,7 +86,7 @@ function StylizedWheel({ isFront, side, rimColor, isHeavy, spinRef }: WheelMeshP
  * and collision contact reporting. Physics math executes inside `simulationRuntime`.
  */
 export function TestVehicle() {
-  const { rapier, world } = useRapier();
+  const { rapier } = useRapier();
   const bodyRef = useRef<RapierRigidBody | null>(null);
   const chassisRef = useRef<THREE.Group | null>(null);
   const frontLeftPivotRef = useRef<THREE.Group | null>(null);
@@ -100,7 +101,7 @@ export function TestVehicle() {
   const selectedVehicleId = useGameStore((s) => s.selectedVehicleId);
   const setSceneReady = useGameStore((s) => s.setSceneReady);
   const vehicleStats = getVehicleById(selectedVehicleId);
-  const spawn = simulationRuntime.getGridSpawnTransform();
+  const [spawn] = useState(() => simulationRuntime.getMenuSpawnTransform());
 
   useEffect(() => {
     rayRef.current = new rapier.Ray({ x: 0, y: 1, z: 0 }, { x: 0, y: -1, z: 0 });
@@ -115,7 +116,8 @@ export function TestVehicle() {
     simulationRuntime.onWallImpact(speed);
   };
 
-  useFrame((state, delta) => {
+  // Fixed 60 Hz physics lockstep so player, AI, collisions, and race timer share one clock at any FPS
+  useBeforePhysicsStep((physicsWorld) => {
     const body = bodyRef.current;
     if (!body) return;
 
@@ -145,7 +147,7 @@ export function TestVehicle() {
       ray.origin.x = t.x;
       ray.origin.y = t.y + 0.55;
       ray.origin.z = t.z;
-      const hit = world.castRay(
+      const hit = physicsWorld.castRay(
         ray,
         0.78,
         true,
@@ -170,21 +172,29 @@ export function TestVehicle() {
         yaw: scratchEuler.y,
         isGrounded,
       },
-      delta,
+      PHYSICS_CONFIG.fixedTimeStep,
     );
 
+    if (step.correctedX !== null && step.correctedZ !== null) {
+      body.setTranslation({ x: step.correctedX, y: t.y, z: step.correctedZ }, true);
+    }
     body.setLinvel({ x: step.vx, y: step.vy, z: step.vz }, true);
     body.setAngvel({ x: 0, y: step.yawVelocity, z: 0 }, true);
+  });
 
+  useFrame((state) => {
     const veh = simulationRuntime.vehicle;
+    const isWrecked = veh.wreckTimer > 0;
 
-    // Suspension roll, pitch, landing dip, and airborne nose angle
+    // Suspension roll, pitch, landing dip, wreck tilt, and respawn blink
     if (chassisRef.current) {
-      const airPitch = veh.isGrounded ? 0 : Math.max(-0.26, Math.min(0.28, v.y * 0.025));
+      const airPitch = veh.isGrounded ? 0 : Math.max(-0.26, Math.min(0.28, veh.vy * 0.025));
       const landingDip = -veh.landingImpulse * 0.14;
-      chassisRef.current.position.y = landingDip;
-      chassisRef.current.rotation.z = veh.bodyRollRad;
-      chassisRef.current.rotation.x = veh.bodyPitchRad + airPitch;
+      chassisRef.current.position.y = isWrecked ? -0.06 : landingDip;
+      chassisRef.current.rotation.z = isWrecked ? 0.16 : veh.bodyRollRad;
+      chassisRef.current.rotation.x = isWrecked ? 0.08 : veh.bodyPitchRad + airPitch;
+      chassisRef.current.visible =
+        veh.invulnerableTimer > 0 ? Math.floor(state.clock.elapsedTime * 14) % 2 === 0 : true;
     }
 
     if (frontLeftPivotRef.current) frontLeftPivotRef.current.rotation.y = veh.steerVisual;
@@ -199,7 +209,7 @@ export function TestVehicle() {
     const isPadOrMini = veh.padBoostRemaining > 0 || veh.miniTurboRemaining > 0;
     const boostScaleZ = veh.isBoosting
       ? (isPadOrMini ? 2.35 : 1.85) * flicker
-      : step.forwardSpeed > 6
+      : veh.forwardSpeed > 6
         ? 0.32 * flicker
         : 0.01;
     const boostScaleXY = veh.isBoosting ? (isPadOrMini ? 1.3 : 1.12) : 0.62;

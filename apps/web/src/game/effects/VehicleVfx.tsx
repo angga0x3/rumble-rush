@@ -24,7 +24,7 @@ interface Particle {
   b: number;
 }
 
-const MAX_PARTICLES = 180;
+const MAX_PARTICLES = 280;
 const MAX_SKIDS = 180;
 
 const dummy = new THREE.Object3D();
@@ -186,6 +186,46 @@ export function VehicleVfx() {
             "#d9a07e",
           );
         }
+      } else if (event.type === "VEHICLE_COLLISION") {
+        const count = Math.round(10 + event.intensity * 16);
+        const [ex, ey, ez] = event.position;
+        for (let i = 0; i < count; i++) {
+          const ang = vfxPool.rand() * Math.PI * 2;
+          const spd = 6 + vfxPool.rand() * 16 * (0.5 + event.intensity);
+          vfxPool.spawn(
+            ex + (vfxPool.rand() - 0.5) * 0.9,
+            ey + vfxPool.rand() * 0.4,
+            ez + (vfxPool.rand() - 0.5) * 0.9,
+            Math.cos(ang) * spd,
+            3 + vfxPool.rand() * 8,
+            Math.sin(ang) * spd,
+            0.24 + vfxPool.rand() * 0.2,
+            0.16,
+            0.02,
+            -24,
+            vfxPool.rand() > 0.3 ? "#ffffff" : "#ffae00",
+          );
+        }
+      } else if (event.type === "RACER_WRECKED") {
+        const [ex, ey, ez] = event.position;
+        for (let i = 0; i < 30; i++) {
+          const ang = vfxPool.rand() * Math.PI * 2;
+          const spd = 4 + vfxPool.rand() * 18;
+          const isFire = i < 18;
+          vfxPool.spawn(
+            ex + (vfxPool.rand() - 0.5) * 1.4,
+            ey + 0.5 + vfxPool.rand() * 0.6,
+            ez + (vfxPool.rand() - 0.5) * 1.8,
+            Math.cos(ang) * spd,
+            (isFire ? 4 : 2) + vfxPool.rand() * (isFire ? 11 : 6),
+            Math.sin(ang) * spd,
+            isFire ? 0.38 + vfxPool.rand() * 0.28 : 0.7 + vfxPool.rand() * 0.4,
+            isFire ? 0.42 : 0.55,
+            isFire ? 0.08 : 1.5,
+            isFire ? -14 : 1.5,
+            isFire ? (vfxPool.rand() > 0.4 ? "#ff6b1a" : "#fde047") : "#262930",
+          );
+        }
       } else if (event.type === "MINI_TURBO" || event.type === "BOOST_PAD") {
         const [ex, ey, ez] = event.position;
         const yaw = simulationRuntime.vehicle.yaw;
@@ -310,6 +350,49 @@ export function VehicleVfx() {
               col,
             );
           }
+        }
+      }
+      // Damage engine smoke & fire embers for player when durability drops below 55%
+      const hpRatio = veh.maxDurability > 0 ? veh.durability / veh.maxDurability : 1;
+      if ((hpRatio < 0.55 || veh.wreckTimer > 0) && vfxPool.rand() < (hpRatio < 0.3 || veh.wreckTimer > 0 ? 0.75 : 0.35)) {
+        const critical = hpRatio < 0.3 || veh.wreckTimer > 0;
+        const isSpark = critical && vfxPool.rand() < 0.25;
+        vfxPool.spawn(
+          vx - backX * 1.15 + (vfxPool.rand() - 0.5) * 0.5,
+          vy + 0.85,
+          vz - backZ * 1.15 + (vfxPool.rand() - 0.5) * 0.5,
+          (vfxPool.rand() - 0.5) * 2.2,
+          (isSpark ? 4 : 2.2) + vfxPool.rand() * 2.5,
+          (vfxPool.rand() - 0.5) * 2.2,
+          isSpark ? 0.24 : 0.55 + vfxPool.rand() * 0.3,
+          isSpark ? 0.14 : 0.26,
+          isSpark ? 0.02 : 0.95,
+          isSpark ? -14 : 0.8,
+          isSpark ? "#ff7b00" : critical ? "#2b2f38" : "#9ca3af",
+        );
+      }
+
+      // Damage smoke for nearby AI rivals
+      for (const ai of simulationRuntime.opponents) {
+        const aiHp = ai.maxDurability > 0 ? ai.durability / ai.maxDurability : 1;
+        if (aiHp >= 0.5 && ai.wreckTimer <= 0) continue;
+        const dx = ai.position[0] - vx;
+        const dz = ai.position[2] - vz;
+        if (dx * dx + dz * dz > 6400) continue;
+        if (vfxPool.rand() < 0.35) {
+          vfxPool.spawn(
+            ai.position[0] + (vfxPool.rand() - 0.5) * 0.6,
+            0.85,
+            ai.position[2] + (vfxPool.rand() - 0.5) * 0.6,
+            (vfxPool.rand() - 0.5) * 1.8,
+            2.2 + vfxPool.rand() * 2,
+            (vfxPool.rand() - 0.5) * 1.8,
+            0.5,
+            0.25,
+            0.85,
+            0.6,
+            ai.wreckTimer > 0 || aiHp < 0.25 ? "#262930" : "#9ca3af",
+          );
         }
       }
     }

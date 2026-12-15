@@ -12,6 +12,7 @@ import { gyroController } from "@/game/engine/GyroController";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { NeonCanyonScene } from "@/game/tracks/NeonCanyonScene";
 import { TestVehicle } from "@/game/vehicles/TestVehicle";
+import { AiRacers } from "@/game/vehicles/AiRacers";
 import { VehicleVfx } from "@/game/effects/VehicleVfx";
 import { ThirdPersonCamera } from "@/game/camera/ThirdPersonCamera";
 import { useGameStore } from "@/stores/useGameStore";
@@ -86,6 +87,7 @@ function SceneWorld() {
       >
         <NeonCanyonScene />
         <TestVehicle />
+        <AiRacers />
       </Physics>
 
       <VehicleVfx />
@@ -112,7 +114,12 @@ export function GameCanvas() {
       timers.add(id);
     };
 
-    const flash = (title: string, tone: "cyan" | "amber" | "emerald", subtitle?: string, ms = 1100) => {
+    const flash = (
+      title: string,
+      tone: "cyan" | "amber" | "emerald" | "rose",
+      subtitle?: string,
+      ms = 1100,
+    ) => {
       const store = useGameStore.getState();
       store.pushBannerFlash(title, tone, subtitle);
       const currentId = useGameStore.getState().bannerFlash?.id;
@@ -179,6 +186,17 @@ export function GameCanvas() {
             undefined,
             700,
           );
+          break;
+        case "PLAYER_DAMAGED":
+          store.setDamageFlashActive(true);
+          schedule(() => useGameStore.getState().setDamageFlashActive(false), 260);
+          break;
+        case "RACER_WRECKED":
+          if (event.isPlayer) {
+            flash("KENDARAAN HANCUR", "rose", "Respawn otomatis...", 2100);
+          } else if (event.byPlayer) {
+            flash("TAKEDOWN!", "amber", `${event.name} K.O.`, 1400);
+          }
           break;
         case "RACE_FINISH":
           store.setRaceSummary(event.summary);

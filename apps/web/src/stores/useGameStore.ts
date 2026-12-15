@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   DEFAULT_MOBILE_CONTROLS,
   DEFAULT_TEST_VEHICLE,
+  type AiDifficulty,
   type CameraMode,
   type GyroPermissionState,
   type HudTelemetry,
@@ -9,6 +10,7 @@ import {
   type MobileControlSettings,
   type QualityPreset,
   type RaceSummary,
+  type SoloMode,
   type TrackPersonalBest,
   type VehicleId,
 } from "@rumble-rush/shared";
@@ -23,7 +25,7 @@ export interface BannerFlash {
   id: number;
   title: string;
   subtitle?: string;
-  tone: "cyan" | "amber" | "emerald";
+  tone: "cyan" | "amber" | "emerald" | "rose";
 }
 
 const CAMERA_ORDER: readonly CameraMode[] = ["chase", "near", "hood"];
@@ -78,6 +80,8 @@ function syncEngineMobileSettings(settings: MobileControlSettings): void {
 
 interface GameStoreState {
   phase: AppPhase;
+  soloMode: SoloMode;
+  difficulty: AiDifficulty;
   selectedVehicleId: VehicleId;
   cameraMode: CameraMode;
   quality: QualityPreset;
@@ -86,6 +90,7 @@ interface GameStoreState {
   showPhysicsDebug: boolean;
   showChecklistDrawer: boolean;
   isSceneReady: boolean;
+  damageFlashActive: boolean;
   countdownBanner: string | null;
   bannerFlash: BannerFlash | null;
   personalBest: TrackPersonalBest;
@@ -93,12 +98,15 @@ interface GameStoreState {
   telemetry: HudTelemetry;
 
   hydrateRecords: () => void;
+  setSoloMode: (mode: SoloMode) => void;
+  setDifficulty: (difficulty: AiDifficulty) => void;
   selectVehicle: (id: VehicleId) => void;
   startRace: () => void;
   restartRace: () => void;
   returnToMenu: () => void;
   toggleMenu: () => void;
   setPhase: (phase: AppPhase) => void;
+  setDamageFlashActive: (active: boolean) => void;
   setCountdownBanner: (label: string | null) => void;
   pushBannerFlash: (title: string, tone: BannerFlash["tone"], subtitle?: string) => void;
   clearBannerFlash: (id: number) => void;
@@ -118,6 +126,8 @@ interface GameStoreState {
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   phase: "menu",
+  soloMode: "race",
+  difficulty: "medium",
   selectedVehicleId: DEFAULT_TEST_VEHICLE.id,
   cameraMode: "chase",
   quality: "high",
@@ -126,9 +136,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   showPhysicsDebug: false,
   showChecklistDrawer: false,
   isSceneReady: false,
+  damageFlashActive: false,
   countdownBanner: null,
   bannerFlash: null,
-  personalBest: { bestRaceMs: null, bestLapMs: null, bestVehicleId: null },
+  personalBest: { bestRaceMs: null, bestLapMs: null, bestPosition: null, bestVehicleId: null },
   raceSummary: null,
   telemetry: simulationRuntime.getHudSnapshot(),
 
@@ -146,6 +157,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     syncEngineMobileSettings(savedMobile);
     set({ personalBest: record, mobileControls: savedMobile, gyroPermission: initialGyro });
   },
+  setSoloMode: (soloMode) => {
+    simulationRuntime.setSoloMode(soloMode);
+    set({ soloMode, telemetry: simulationRuntime.getHudSnapshot() });
+  },
+  setDifficulty: (difficulty) => {
+    simulationRuntime.setDifficulty(difficulty);
+    set({ difficulty });
+  },
   selectVehicle: (id) => {
     simulationRuntime.setVehicle(id);
     set({ selectedVehicleId: id });
@@ -155,9 +174,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       phase: "countdown",
       showChecklistDrawer: false,
+      damageFlashActive: false,
       raceSummary: null,
       bannerFlash: null,
       countdownBanner: "3",
+      telemetry: simulationRuntime.getHudSnapshot(),
     });
   },
   restartRace: () => {
@@ -165,33 +186,44 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({
       phase: "countdown",
       showChecklistDrawer: false,
+      damageFlashActive: false,
       raceSummary: null,
       bannerFlash: null,
       countdownBanner: "3",
+      telemetry: simulationRuntime.getHudSnapshot(),
     });
   },
   returnToMenu: () => {
     simulationRuntime.returnToMenu();
-    set({ phase: "menu", countdownBanner: null, bannerFlash: null });
+    set({ phase: "menu", countdownBanner: null, bannerFlash: null, damageFlashActive: false });
   },
   toggleMenu: () =>
     set((state) => {
       if (state.phase === "racing" || state.phase === "countdown") {
         simulationRuntime.returnToMenu();
-        return { phase: "menu", countdownBanner: null, bannerFlash: null, showChecklistDrawer: false };
+        return {
+          phase: "menu",
+          countdownBanner: null,
+          bannerFlash: null,
+          damageFlashActive: false,
+          showChecklistDrawer: false,
+        };
       }
       if (state.phase === "menu") {
         simulationRuntime.beginRaceCountdown();
         return {
           phase: "countdown",
           showChecklistDrawer: false,
+          damageFlashActive: false,
           raceSummary: null,
           countdownBanner: "3",
+          telemetry: simulationRuntime.getHudSnapshot(),
         };
       }
       return state;
     }),
   setPhase: (phase) => set({ phase }),
+  setDamageFlashActive: (damageFlashActive) => set({ damageFlashActive }),
   setCountdownBanner: (countdownBanner) => set({ countdownBanner }),
   pushBannerFlash: (title, tone, subtitle) => {
     const id = flashSeq++;

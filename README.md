@@ -20,6 +20,15 @@
 - [x] Kamera *third-person* v2: orbit *showcase* menu, *sweep* dramatis saat countdown, *drift swing lag*, *landing dip*, dan spion belakang (`B` / `Q`)
 - [x] **Time Trial 3 lap**: countdown `3-2-1-GO`, timer total/lap/best lap, flash split checkpoint, deteksi arah salah (*wrong-way*), reset ke checkpoint terakhir (`R`), dan layar hasil + penyimpanan rekor pribadi (`localStorage`)
 
+### Sprint 3 — Gameplay Systems (7/7)
+- [x] **Race Manager & Mode**: pilihan mode **Race (8 Mobil)** vs **Time Trial** serta tingkat kesulitan AI (**Easy / Medium / Hard**) langsung di menu utama
+- [x] **7 Lawan AI**: *roster* 7 pembalap (`KAIRO`, `NOVA`, `DRAKE`, `SORA`, `VEX`, `LYRA`, `BLITZ`) dengan *livery* & *nameplate* unik, mengikuti *spline*, menyalip, *drift* tikungan, memakai *nitro* & *boost pad*, serta *rubber-banding* ringan
+- [x] **Perhitungan Posisi Real-Time**: peringkat langsung `1ST`–`8TH` dengan penjaga *wrap-around* garis start agar tidak loncat ke posisi 1 saat mundur di grid
+- [x] **Tabrakan Antar Kendaraan**: *solver* kapsul 2-lingkaran deterministik berbasis massa (pemisahan, pantulan, dan *ram damage* lebih besar untuk mobil lebih berat seperti **Titan MK-7**)
+- [x] **Durability, Wreck & Respawn**: *bar* HP kendaraan, status hancur (*wreck*) dengan *timer* respawn otomatis, dan *invulnerability blink* sementara pasca-respawn
+- [x] **Damage VFX & Feedback**: percikan tabrakan, ledakan saat hancur, asap/bara kap mesin saat HP rendah, *vignette* merah, serta notifikasi `TAKEDOWN!`
+- [x] **Klasemen P1–P8 & Minimap**: layar hasil dengan aksen podium & tabel klasemen lengkap 8 mobil (termasuk estimasi waktu `~` untuk AI yang belum finis) serta 7 titik lawan di *minimap*
+
 ## Menjalankan Proyek
 
 ```bash

@@ -27,3 +27,13 @@ export const SPRINT_2_CHECKLIST: readonly SprintChecklistItem[] = [
   { id: "camera-v2", label: "Kamera sweep countdown, drift swing & rear-view (B)", completed: true },
   { id: "timer-results", label: "Countdown 3-2-1-GO, lap timer, wrong-way & hasil race", completed: true },
 ] as const;
+
+export const SPRINT_3_CHECKLIST: readonly SprintChecklistItem[] = [
+  { id: "race-manager", label: "Mode Race (8 mobil) vs Time Trial & level AI", completed: true },
+  { id: "ai-opponents", label: "7 lawan AI mengikuti spline, salip & pakai nitro", completed: true },
+  { id: "positions", label: "Perhitungan posisi real-time (1/8 – 8/8)", completed: true },
+  { id: "collisions", label: "Tabrakan antar kendaraan berbasis kapsul & massa", completed: true },
+  { id: "damage", label: "Sistem durability, wreck, respawn & blink kebal", completed: true },
+  { id: "damage-vfx", label: "Asap mesin rusak, percikan tabrakan & ledakan", completed: true },
+  { id: "standings", label: "Klasemen akhir P1–P8, minimap 8 mobil & podium", completed: true },
+] as const;

@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Bug, Camera, Eye, Menu, RotateCcw, SlidersHorizontal } from "lucide-react";
-import { formatRaceTime } from "@rumble-rush/game-logic";
+import { formatOrdinal, formatRaceTime } from "@rumble-rush/game-logic";
 import { inputManager } from "@/game/engine/InputManager";
 import { useShowTouchControls } from "@/hooks/useShowTouchControls";
 import { useGameStore } from "@/stores/useGameStore";
@@ -14,20 +14,30 @@ const CAMERA_LABELS = {
   hood: "HOOD",
 } as const;
 
+const DIFFICULTY_LABELS = {
+  easy: "Easy",
+  medium: "Med",
+  hard: "Hard",
+} as const;
+
 const FLASH_TONES = {
   cyan: "text-[#00e5ff]",
   amber: "text-[#ffae00]",
   emerald: "text-emerald-300",
+  rose: "text-rose-400",
 } as const;
 
 /**
  * Edge-anchored arcade racing HUD reading throttled 20 Hz telemetry from Zustand.
- * Displays countdown, live race/lap timers, checkpoint splits, wrong-way warning,
- * drift mini-turbo charge bar, and boost edge vignette.
+ * Displays countdown, live race position, durability bar, race/lap timers,
+ * checkpoint splits, wrong-way warning, drift mini-turbo charge bar, and boost/damage vignettes.
  */
 export function GameHud() {
   const showTouch = useShowTouchControls();
   const phase = useGameStore((s) => s.phase);
+  const soloMode = useGameStore((s) => s.soloMode);
+  const difficulty = useGameStore((s) => s.difficulty);
+  const damageFlashActive = useGameStore((s) => s.damageFlashActive);
   const cameraMode = useGameStore((s) => s.cameraMode);
   const showPhysicsDebug = useGameStore((s) => s.showPhysicsDebug);
   const countdownBanner = useGameStore((s) => s.countdownBanner);
@@ -41,8 +51,11 @@ export function GameHud() {
 
   if (phase !== "racing" && phase !== "countdown") return null;
 
-  const statusTag =
-    telemetry.miniTurboRemaining > 0
+  const isRace = soloMode === "race";
+
+  const statusTag = telemetry.isWrecked
+    ? { text: "WRECKED", cls: "text-rose-400" }
+    : telemetry.miniTurboRemaining > 0
       ? { text: "TURBO", cls: "text-[#00f0ff]" }
       : telemetry.isBoosting
         ? { text: "NITRO", cls: "text-[#00e5ff]" }
@@ -63,6 +76,20 @@ export function GameHud() {
         ? "bg-[#ffae00]"
         : "bg-slate-400";
 
+  const maxHp = Math.max(1, telemetry.maxDurability);
+  const currentHp = Math.max(0, Math.round(telemetry.durability));
+  const hpPercent = Math.max(0, Math.min(100, Math.round((telemetry.durability / maxHp) * 100)));
+  const hpBarColor =
+    hpPercent > 55 ? "bg-emerald-400" : hpPercent >= 30 ? "bg-amber-400" : "bg-rose-500";
+  const positionColor =
+    telemetry.racePosition === 1
+      ? "text-yellow-300"
+      : telemetry.racePosition === 2
+        ? "text-slate-100"
+        : telemetry.racePosition === 3
+          ? "text-amber-400"
+          : "text-white";
+
   return (
     <>
       {/* Subtle radial speed-edge vignette while boosting */}
@@ -77,37 +104,71 @@ export function GameHud() {
         }}
       />
 
+      {/* Crimson edge vignette on impact damage or while wrecked */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-[6] transition-opacity duration-150 ${
+          damageFlashActive || telemetry.isWrecked ? "opacity-100" : "opacity-0"
+        }`}
+        style={{
+          background:
+            "radial-gradient(circle at center, transparent 54%, rgba(244, 63, 94, 0.34) 100%)",
+        }}
+      />
+
       <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
         {/* Top bar */}
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex items-start justify-between gap-2 sm:gap-4">
           <div className="flex items-start gap-3">
             <div className="hidden sm:block">
               <Minimap />
             </div>
-            <div className="rounded-xl bg-[#0c141d]/78 px-3 py-2 backdrop-blur-md sm:px-3.5 sm:py-2.5">
-              <p className="whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-slate-400">
-                Neon Canyon<span className="hidden sm:inline"> · Time Trial</span>
+            <div className="rounded-xl bg-[#0c141d]/78 px-2.5 py-2 backdrop-blur-md sm:px-3.5 sm:py-2.5">
+              <p className="whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-400 sm:tracking-[0.2em]">
+                Neon Canyon
+                <span className="hidden sm:inline">
+                  {isRace ? ` · Race · ${DIFFICULTY_LABELS[difficulty]}` : " · Time Trial"}
+                </span>
               </p>
-              <div className="mt-1 flex items-baseline gap-3.5 font-mono text-sm tabular-nums text-slate-100">
-                <span>
-                  <span className="text-[11px] text-slate-400">LAP </span>
+              <div className="mt-1 flex items-baseline gap-2.5 font-mono text-xs tabular-nums text-slate-100 sm:gap-3.5 sm:text-sm">
+                {isRace && (
+                  <span className="inline-flex items-baseline border-r border-slate-700/80 pr-2.5 sm:pr-3">
+                    <span
+                      id="hud-position"
+                      className={`font-display text-xl leading-none font-bold italic sm:text-2xl ${positionColor}`}
+                    >
+                      {formatOrdinal(telemetry.racePosition)}
+                    </span>
+                    <span className="ml-0.5 text-[10px] text-slate-400 sm:text-[11px]">
+                      /{telemetry.totalRacers}
+                    </span>
+                  </span>
+                )}
+                <span className="whitespace-nowrap">
+                  <span className="text-[10px] text-slate-400 sm:text-[11px]">LAP </span>
                   <span id="hud-lap" className="font-bold">
                     {String(telemetry.lap).padStart(2, "0")}/
                     {String(telemetry.totalLaps).padStart(2, "0")}
                   </span>
                 </span>
-                <span>
-                  <span className="text-[11px] text-slate-400">CP </span>
+                <span className={isRace ? "hidden whitespace-nowrap sm:inline" : "whitespace-nowrap"}>
+                  <span className="text-[10px] text-slate-400 sm:text-[11px]">CP </span>
                   <span id="hud-checkpoint" className="font-bold text-[#00e5ff]">
                     {String(telemetry.checkpointIndex).padStart(2, "0")}/
                     {String(telemetry.checkpointCount).padStart(2, "0")}
                   </span>
                 </span>
               </div>
-              <div className="mt-1.5 flex items-baseline gap-3 font-mono text-xs tabular-nums">
+              <div className="mt-1 flex items-baseline gap-2.5 font-mono text-xs tabular-nums sm:mt-1.5 sm:gap-3">
                 <span id="hud-timer" className="font-semibold text-white">
                   {formatRaceTime(telemetry.raceTimeMs)}
                 </span>
+                {isRace && (
+                  <span className="text-[10px] text-[#00e5ff] sm:hidden">
+                    CP {String(telemetry.checkpointIndex).padStart(2, "0")}/
+                    {String(telemetry.checkpointCount).padStart(2, "0")}
+                  </span>
+                )}
                 {telemetry.bestLapMs !== null && (
                   <span className="hidden text-[11px] text-emerald-300 sm:inline">
                     BEST {formatRaceTime(telemetry.bestLapMs)}
@@ -231,6 +292,15 @@ export function GameHud() {
               )}
             </div>
           )}
+
+          {!countdownBanner && telemetry.isWrecked && (
+            <div
+              id="hud-wrecked"
+              className="rounded-xl bg-rose-950/85 px-4 py-1.5 font-mono text-xs font-bold uppercase tracking-[0.2em] text-rose-200 ring-1 ring-rose-500/60 backdrop-blur-md"
+            >
+              Respawn {Math.max(1, Math.ceil(telemetry.wreckTimer))}s
+            </div>
+          )}
         </div>
 
         {/* Bottom bar */}
@@ -296,8 +366,26 @@ export function GameHud() {
               </div>
             </div>
 
+            {/* Vehicle durability (HP) gauge in Race mode */}
+            {isRace && (
+              <div className="mt-2 lg:mt-2.5">
+                <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-slate-400 lg:text-[10px]">
+                  <span>HP</span>
+                  <span id="hud-hp" className="tabular-nums text-slate-200">
+                    {currentHp}/{maxHp}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90 lg:h-2">
+                  <div
+                    className={`h-full transition-[width,background-color] duration-150 ${hpBarColor}`}
+                    style={{ width: `${hpPercent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Nitro boost gauge */}
-            <div className="mt-2 lg:mt-3">
+            <div className="mt-2 lg:mt-2.5">
               <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-slate-400 lg:text-[10px]">
                 <span>NITRO</span>
                 <span id="hud-boost" className="tabular-nums text-slate-200">

@@ -2,14 +2,15 @@
 
 import { useEffect, useMemo, type RefObject } from "react";
 import * as THREE from "three";
-import { getVehicleById, type VehicleId } from "@rumble-rush/shared";
+import { getVehicleById, type VehicleId, type VehicleLivery } from "@rumble-rush/shared";
 
 interface VehicleChassisProps {
   vehicleId: VehicleId;
-  flameLeftRef: RefObject<THREE.Mesh | null>;
-  flameRightRef: RefObject<THREE.Mesh | null>;
-  brakeMatRef: RefObject<THREE.MeshStandardMaterial | null>;
-  emissiveTrimRef: RefObject<THREE.MeshStandardMaterial | null>;
+  liveryOverride?: VehicleLivery;
+  flameLeftRef?: RefObject<THREE.Mesh | null>;
+  flameRightRef?: RefObject<THREE.Mesh | null>;
+  brakeMatRef?: RefObject<THREE.MeshStandardMaterial | null>;
+  emissiveTrimRef?: RefObject<THREE.MeshStandardMaterial | null>;
 }
 
 /**
@@ -165,13 +166,14 @@ function buildSculptedGeometries(vehicleId: VehicleId) {
  */
 export function VehicleChassis({
   vehicleId,
+  liveryOverride,
   flameLeftRef,
   flameRightRef,
   brakeMatRef,
   emissiveTrimRef,
 }: VehicleChassisProps) {
   const vehicle = getVehicleById(vehicleId);
-  const { livery } = vehicle;
+  const livery = liveryOverride ?? vehicle.livery;
   const isTitan = vehicleId === "mk-07-titan";
   const isViper = vehicleId === "rs-04-viper";
 

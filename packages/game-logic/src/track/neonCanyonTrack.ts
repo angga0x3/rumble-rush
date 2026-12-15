@@ -86,6 +86,8 @@ export interface TrackProjection {
   /** Dot product of vehicle forward vector with track tangent (negative = facing wrong way). */
   alignment: number;
   lateralDistance: number;
+  /** Signed lateral offset from centerline (positive = right, negative = left). */
+  signedLateralDistance: number;
 }
 
 export interface GeneratedTrack {
@@ -264,18 +266,30 @@ export function buildTrackFromControlPoints(
     });
   }
 
-  // 8-car staggered 2x4 starting grid behind finish line
+  // 8-car staggered 2x4 starting grid behind finish line (interpolated for exact slot spacing)
   const startingGrid: TrackSpawnSlot[] = [];
   for (let slot = 0; slot < 8; slot++) {
     const row = Math.floor(slot / 2);
     const col = slot % 2 === 0 ? -1 : 1;
     const backDist = 18 + row * 9.5 + (col > 0 ? 3 : 0);
-    const s = sampleAtDistance(finishOffsetDist - backDist);
+    const wrapped = (((finishOffsetDist - backDist) % totalLength) + totalLength) % totalLength;
+    const exactIdx = (wrapped / totalLength) * sampleCount;
+    const i0 = Math.floor(exactIdx) % sampleCount;
+    const i1 = (i0 + 1) % sampleCount;
+    const alpha = exactIdx - Math.floor(exactIdx);
+    const s0 = samples[i0]!;
+    const s1 = samples[i1]!;
+    const cx = s0.position[0] + (s1.position[0] - s0.position[0]) * alpha;
+    const cz = s0.position[2] + (s1.position[2] - s0.position[2]) * alpha;
+    const rx = s0.right[0] + (s1.right[0] - s0.right[0]) * alpha;
+    const rz = s0.right[1] + (s1.right[1] - s0.right[1]) * alpha;
+    const rLen = Math.hypot(rx, rz) || 1;
+    const yaw = s0.yaw + wrapAngleDelta(s1.yaw - s0.yaw) * alpha;
     const lateral = col * 3.8;
     startingGrid.push({
       slot,
-      position: [s.position[0] + s.right[0] * lateral, 0, s.position[2] + s.right[1] * lateral],
-      yaw: s.yaw,
+      position: [cx + (rx / rLen) * lateral, 0, cz + (rz / rLen) * lateral],
+      yaw,
     });
   }
 
@@ -450,9 +464,13 @@ export function projectOntoTrack(
   const forwardX = -Math.sin(yaw);
   const forwardZ = -Math.cos(yaw);
   const alignment = forwardX * s.tangent[0] + forwardZ * s.tangent[1];
+  const dxFromCenter = x - s.position[0];
+  const dzFromCenter = z - s.position[2];
+  const along = dxFromCenter * s.tangent[0] + dzFromCenter * s.tangent[1];
   const fromFinish =
-    ((s.distance - track.finishOffsetDist) % track.totalLength + track.totalLength) %
+    (((s.distance + along - track.finishOffsetDist) % track.totalLength) + track.totalLength) %
     track.totalLength;
+  const signedLateralDistance = dxFromCenter * s.right[0] + dzFromCenter * s.right[1];
 
   return {
     sampleIndex: bestIdx,
@@ -460,5 +478,6 @@ export function projectOntoTrack(
     progressRatio: fromFinish / track.totalLength,
     alignment,
     lateralDistance: Math.sqrt(bestSq),
+    signedLateralDistance,
   };
 }
