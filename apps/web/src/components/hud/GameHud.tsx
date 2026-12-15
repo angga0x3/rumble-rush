@@ -1,0 +1,335 @@
+"use client";
+
+import { AlertTriangle, Bug, Camera, Eye, Menu, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { formatRaceTime } from "@rumble-rush/game-logic";
+import { inputManager } from "@/game/engine/InputManager";
+import { useShowTouchControls } from "@/hooks/useShowTouchControls";
+import { useGameStore } from "@/stores/useGameStore";
+import { Minimap } from "./Minimap";
+import { TouchControls } from "./TouchControls";
+
+const CAMERA_LABELS = {
+  chase: "CHASE",
+  near: "CLOSE",
+  hood: "HOOD",
+} as const;
+
+const FLASH_TONES = {
+  cyan: "text-[#00e5ff]",
+  amber: "text-[#ffae00]",
+  emerald: "text-emerald-300",
+} as const;
+
+/**
+ * Edge-anchored arcade racing HUD reading throttled 20 Hz telemetry from Zustand.
+ * Displays countdown, live race/lap timers, checkpoint splits, wrong-way warning,
+ * drift mini-turbo charge bar, and boost edge vignette.
+ */
+export function GameHud() {
+  const showTouch = useShowTouchControls();
+  const phase = useGameStore((s) => s.phase);
+  const cameraMode = useGameStore((s) => s.cameraMode);
+  const showPhysicsDebug = useGameStore((s) => s.showPhysicsDebug);
+  const countdownBanner = useGameStore((s) => s.countdownBanner);
+  const bannerFlash = useGameStore((s) => s.bannerFlash);
+  const telemetry = useGameStore((s) => s.telemetry);
+  const cycleCameraMode = useGameStore((s) => s.cycleCameraMode);
+  const togglePhysicsDebug = useGameStore((s) => s.togglePhysicsDebug);
+  const toggleChecklistDrawer = useGameStore((s) => s.toggleChecklistDrawer);
+  const requestRespawn = useGameStore((s) => s.requestRespawn);
+  const returnToMenu = useGameStore((s) => s.returnToMenu);
+
+  if (phase !== "racing" && phase !== "countdown") return null;
+
+  const statusTag =
+    telemetry.miniTurboRemaining > 0
+      ? { text: "TURBO", cls: "text-[#00f0ff]" }
+      : telemetry.isBoosting
+        ? { text: "NITRO", cls: "text-[#00e5ff]" }
+        : !telemetry.isGrounded
+          ? { text: "AIRBORNE", cls: "text-amber-300" }
+          : telemetry.isDrifting
+            ? {
+                text: telemetry.driftTier === 2 ? "DRIFT MAX" : telemetry.driftTier === 1 ? "DRIFT T1" : "DRIFT",
+                cls: telemetry.driftTier === 2 ? "text-[#00f0ff]" : "text-[#ffae00]",
+              }
+            : null;
+
+  const driftPercent = Math.round(telemetry.driftCharge * 100);
+  const driftBarColor =
+    telemetry.driftTier === 2
+      ? "bg-[#00f0ff]"
+      : telemetry.driftTier === 1
+        ? "bg-[#ffae00]"
+        : "bg-slate-400";
+
+  return (
+    <>
+      {/* Subtle radial speed-edge vignette while boosting */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-[5] transition-opacity duration-200 ${
+          telemetry.isBoosting ? "opacity-100" : "opacity-0"
+        }`}
+        style={{
+          background:
+            "radial-gradient(circle at center, transparent 58%, rgba(0, 229, 255, 0.2) 100%)",
+        }}
+      />
+
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
+        {/* Top bar */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="hidden sm:block">
+              <Minimap />
+            </div>
+            <div className="rounded-xl bg-[#0c141d]/78 px-3 py-2 backdrop-blur-md sm:px-3.5 sm:py-2.5">
+              <p className="whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-slate-400">
+                Neon Canyon<span className="hidden sm:inline"> · Time Trial</span>
+              </p>
+              <div className="mt-1 flex items-baseline gap-3.5 font-mono text-sm tabular-nums text-slate-100">
+                <span>
+                  <span className="text-[11px] text-slate-400">LAP </span>
+                  <span id="hud-lap" className="font-bold">
+                    {String(telemetry.lap).padStart(2, "0")}/
+                    {String(telemetry.totalLaps).padStart(2, "0")}
+                  </span>
+                </span>
+                <span>
+                  <span className="text-[11px] text-slate-400">CP </span>
+                  <span id="hud-checkpoint" className="font-bold text-[#00e5ff]">
+                    {String(telemetry.checkpointIndex).padStart(2, "0")}/
+                    {String(telemetry.checkpointCount).padStart(2, "0")}
+                  </span>
+                </span>
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-3 font-mono text-xs tabular-nums">
+                <span id="hud-timer" className="font-semibold text-white">
+                  {formatRaceTime(telemetry.raceTimeMs)}
+                </span>
+                {telemetry.bestLapMs !== null && (
+                  <span className="hidden text-[11px] text-emerald-300 sm:inline">
+                    BEST {formatRaceTime(telemetry.bestLapMs)}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+            <button
+              id="btn-look-back"
+              type="button"
+              title="Lihat belakang (B)"
+              aria-label="Lihat belakang"
+              onPointerDown={() => inputManager.setTouch("lookBack", true)}
+              onPointerUp={() => inputManager.setTouch("lookBack", false)}
+              onPointerLeave={() => inputManager.setTouch("lookBack", false)}
+              onPointerCancel={() => inputManager.setTouch("lookBack", false)}
+              className="hidden h-10 items-center justify-center rounded-lg bg-[#0c141d]/75 px-2.5 text-slate-200 backdrop-blur-md transition hover:bg-[#162230] sm:flex"
+            >
+              <Eye className="h-3.5 w-3.5" />
+            </button>
+            <button
+              id="btn-cycle-camera"
+              type="button"
+              onClick={cycleCameraMode}
+              title="Ganti kamera (C)"
+              className="flex h-10 items-center gap-1.5 rounded-lg bg-[#0c141d]/75 px-2.5 font-mono text-xs font-medium text-slate-100 backdrop-blur-md transition hover:bg-[#162230] sm:px-3"
+            >
+              <Camera className="h-3.5 w-3.5 text-slate-300" />
+              <span className="hidden sm:inline">{CAMERA_LABELS[cameraMode]}</span>
+            </button>
+            <button
+              id="btn-toggle-debug"
+              type="button"
+              onClick={togglePhysicsDebug}
+              aria-pressed={showPhysicsDebug}
+              title="Toggle wireframe Rapier physics (P)"
+              className={`hidden h-10 items-center gap-1.5 rounded-lg px-3 font-mono text-xs font-medium backdrop-blur-md transition sm:flex ${
+                showPhysicsDebug
+                  ? "bg-[#ff8c1a] text-[#140d05]"
+                  : "bg-[#0c141d]/75 text-slate-100 hover:bg-[#162230]"
+              }`}
+            >
+              <Bug className="h-3.5 w-3.5" />
+              <span>PHY</span>
+            </button>
+            <button
+              id="btn-hud-settings"
+              type="button"
+              onClick={toggleChecklistDrawer}
+              title="Pengaturan kontrol & grafis"
+              aria-label="Pengaturan kontrol dan grafis"
+              className="flex h-10 items-center justify-center rounded-lg bg-[#0c141d]/75 px-2.5 text-slate-100 backdrop-blur-md transition hover:bg-[#162230] sm:px-3"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </button>
+            <button
+              id="btn-respawn"
+              type="button"
+              onClick={requestRespawn}
+              title="Reset ke checkpoint terakhir (R) · Shift+R ulang race"
+              aria-label="Reset ke checkpoint terakhir"
+              className="flex h-10 items-center justify-center rounded-lg bg-[#0c141d]/75 px-2.5 text-slate-100 backdrop-blur-md transition hover:bg-[#162230] sm:px-3"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              id="btn-open-menu"
+              type="button"
+              onClick={returnToMenu}
+              title="Menu (Esc)"
+              aria-label="Kembali ke menu"
+              className="flex h-10 items-center justify-center rounded-lg bg-[#0c141d]/75 px-2.5 text-slate-100 backdrop-blur-md transition hover:bg-[#162230] sm:px-3"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Center non-blocking banners: Countdown / Split Flash / Wrong Way */}
+        <div className="pointer-events-none flex flex-col items-center justify-center gap-2 text-center">
+          {countdownBanner && (
+            <div
+              id="hud-countdown"
+              className={`font-display text-8xl leading-none font-bold italic uppercase tracking-tight drop-shadow-[0_8px_28px_rgba(0,0,0,0.65)] sm:text-9xl ${
+                countdownBanner === "GO!" ? "text-emerald-400" : "text-white"
+              }`}
+            >
+              {countdownBanner}
+            </div>
+          )}
+
+          {!countdownBanner && telemetry.isWrongWay && (
+            <div
+              id="hud-wrong-way"
+              className="inline-flex items-center gap-2.5 rounded-xl bg-rose-600/90 px-5 py-2.5 font-display text-2xl font-bold italic uppercase tracking-wider text-white shadow-lg"
+            >
+              <AlertTriangle className="h-6 w-6" />
+              Arah Salah
+            </div>
+          )}
+
+          {!countdownBanner && !telemetry.isWrongWay && bannerFlash && (
+            <div
+              id="hud-flash"
+              className="rounded-xl bg-[#0c141d]/72 px-5 py-2 backdrop-blur-md"
+            >
+              <p
+                className={`font-display text-2xl leading-tight font-bold italic uppercase tracking-wider sm:text-3xl ${
+                  FLASH_TONES[bannerFlash.tone]
+                }`}
+              >
+                {bannerFlash.title}
+              </p>
+              {bannerFlash.subtitle && (
+                <p className="mt-0.5 font-mono text-xs tabular-nums text-slate-200">
+                  {bannerFlash.subtitle}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom bar */}
+        <div className="flex items-end justify-between">
+          {!showTouch && (
+            <div className="hidden items-center gap-4 rounded-xl bg-[#0c141d]/65 px-4 py-2 font-mono text-[11px] text-slate-300 backdrop-blur-md lg:flex">
+              <span>
+                <kbd className="font-semibold text-white">WASD</kbd> Kemudi
+              </span>
+              <span>
+                <kbd className="font-semibold text-white">SHIFT</kbd> Nitro
+              </span>
+              <span>
+                <kbd className="font-semibold text-white">SPACE</kbd> Drift Turbo
+              </span>
+              <span>
+                <kbd className="font-semibold text-white">B</kbd> Spion
+              </span>
+              <span>
+                <kbd className="font-semibold text-white">C</kbd> Kamera
+              </span>
+              <span>
+                <kbd className="font-semibold text-white">R</kbd> Reset CP
+              </span>
+            </div>
+          )}
+
+          <div
+            className={`rounded-xl bg-[#0c141d]/80 backdrop-blur-md ${
+              showTouch
+                ? "fixed top-16 right-4 w-40 px-3 py-2 sm:top-[68px] sm:right-6 sm:w-44"
+                : "ml-auto w-60 px-4 py-3"
+            }`}
+          >
+            <div className="flex items-end justify-between">
+              <div className="flex items-baseline gap-1.5">
+                <span
+                  id="hud-speed"
+                  className={`font-display leading-none font-bold italic tabular-nums tracking-tight text-white ${
+                    showTouch ? "text-3xl" : "text-6xl"
+                  }`}
+                >
+                  {telemetry.speedKmh}
+                </span>
+                <span className="font-mono text-[9px] font-semibold tracking-[0.18em] text-slate-400 lg:text-[10px]">
+                  KM/H
+                </span>
+              </div>
+              <div className="flex flex-col items-end">
+                {statusTag && (
+                  <span
+                    className={`font-mono text-[9px] font-bold tracking-[0.18em] lg:text-[10px] ${statusTag.cls}`}
+                  >
+                    {statusTag.text}
+                  </span>
+                )}
+                <span
+                  id="hud-gear"
+                  className="font-display text-xl leading-none font-bold italic text-[#ff9f1c] lg:text-2xl"
+                >
+                  {telemetry.gear}
+                </span>
+              </div>
+            </div>
+
+            {/* Nitro boost gauge */}
+            <div className="mt-2 lg:mt-3">
+              <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-slate-400 lg:text-[10px]">
+                <span>NITRO</span>
+                <span id="hud-boost" className="tabular-nums text-slate-200">
+                  {telemetry.boost}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90 lg:h-2">
+                <div
+                  className={`h-full transition-[width] duration-75 ${
+                    telemetry.isBoosting ? "bg-[#00e5ff]" : "bg-[#ff8c1a]"
+                  }`}
+                  style={{ width: `${telemetry.boost}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Contextual 2-tier drift mini-turbo charge gauge */}
+            {driftPercent > 2 && (
+              <div className="mt-1.5 lg:mt-2">
+                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800/90">
+                  <div
+                    className={`h-full transition-[width] duration-75 ${driftBarColor}`}
+                    style={{ width: `${driftPercent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {phase === "racing" && <TouchControls />}
+    </>
+  );
+}

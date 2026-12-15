@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: var(--font-chakra-petch), "Chakra Petch", system-ui, sans-serif;
+  --font-sans: var(--font-space-grotesk), "Space Grotesk", system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: #0c2436;
+  color: #f1f5f9;
+}
+
+canvas {
+  display: block;
+  touch-action: none;
+}

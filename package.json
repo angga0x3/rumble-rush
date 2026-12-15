@@ -1,0 +1,32 @@
+{
+  "name": "rumble-rush",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Rumble Rush — 3D Online Arcade Combat Racing monorepo",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @rumble-rush/web dev",
+    "dev:web": "pnpm --filter @rumble-rush/web dev",
+    "dev:server": "pnpm --filter @rumble-rush/server dev",
+    "build": "pnpm --filter @rumble-rush/shared build && pnpm --filter @rumble-rush/game-logic build && pnpm --filter @rumble-rush/web build",
+    "build:static": "STATIC_EXPORT=true pnpm build",
+    "build:web": "pnpm --filter @rumble-rush/web build",
+    "start:web": "pnpm --filter @rumble-rush/web start",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "pnpm --filter @rumble-rush/web lint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css}\""
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "prettier": "^3.5.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5",
+    "vitest": "^3.1.0"
+  }
+}

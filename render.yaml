@@ -1,0 +1,18 @@
+# Render Blueprint for Rumble Rush (Sprint 2 Static Site — free, global CDN, HTTPS, zero cold start)
+# HTTPS is required by mobile browsers for DeviceOrientationEvent (gyroscope tilt steering).
+# In Sprint 5, add a second `runtime: node` web service for `apps/server` (Colyseus WebSocket).
+services:
+  - type: web
+    name: rumble-rush
+    runtime: static
+    buildCommand: npm install -g --force pnpm@12.21.0 && pnpm install --frozen-lockfile --prod=false && pnpm build:static
+    staticPublishPath: apps/web/out
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+    headers:
+      - path: /_next/static/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
