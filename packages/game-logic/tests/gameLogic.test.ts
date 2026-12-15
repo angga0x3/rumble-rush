@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   AI_ROSTER,
+  COMBAT_CONFIG,
   ClientMessageSchema,
   DEFAULT_TEST_VEHICLE,
   RACE_CONFIG,
   VEHICLE_CATALOG,
   WEAPONS,
+  WEAPON_TYPES,
   getVehicleById,
 } from "@rumble-rush/shared";
 import {
   AI_DIFFICULTY_SCALE,
   advanceCheckpointByIndex,
+  checkCircleHit,
   computeAiControlInput,
   computeArcadeGear,
   computeArcadeVehicleStep,
@@ -18,16 +21,20 @@ import {
   computeJoystickAxis,
   computeRaceProgressScore,
   computeWallImpactDamage,
+  decideAiWeaponUse,
   distanceToTrackCenterline,
   evaluateCheckpointProgress,
   extractRawTiltDeg,
+  findMissileLockTarget,
   formatOrdinal,
   formatRaceTime,
   getNeonCanyonTrack,
   projectOntoTrack,
   rankRacers,
   resolveVehiclePairCollision,
+  rollPickupWeapon,
   sanitizeControlInput,
+  stepHomingMissile,
 } from "../src";
 
 describe("shared configuration & protocol", () => {
@@ -661,5 +668,120 @@ describe("AI roster & spline-following driver", () => {
     expect(hard.paceMultiplier).toBeCloseTo(AI_DIFFICULTY_SCALE.hard, 4);
     expect(hard.paceMultiplier).toBeGreaterThan(medium.paceMultiplier);
     expect(medium.paceMultiplier).toBeGreaterThan(easy.paceMultiplier);
+  });
+});
+
+describe("combat pickups, missile lock-on, homing & AI weapon decisions", () => {
+  it("rolls valid weapons weighted by race position (more defensive in 1st, offensive in 8th)", () => {
+    const counts = (pos: number) => {
+      const tally: Record<string, number> = { missile: 0, mine: 0, nitro: 0, shield: 0 };
+      for (let i = 0; i < 1000; i++) {
+        const w = rollPickupWeapon(pos, 8, i / 1000);
+        expect(WEAPON_TYPES).toContain(w);
+        tally[w] = (tally[w] ?? 0) + 1;
+      }
+      return tally;
+    };
+
+    const leader = counts(1);
+    const trailer = counts(8);
+    expect(leader.mine! + leader.shield!).toBeGreaterThan(trailer.mine! + trailer.shield!);
+    expect(trailer.missile! + trailer.nitro!).toBeGreaterThan(leader.missile! + leader.nitro!);
+  });
+
+  it("locks onto the closest aligned non-wrecked target ahead within range and cone", () => {
+    const candidates = [
+      { id: "self", name: "YOU", x: 0, z: 0, yaw: 0, isWrecked: false, hasShield: false, isInvulnerable: false },
+      { id: "behind", name: "BACK", x: 0, z: 25, yaw: 0, isWrecked: false, hasShield: false, isInvulnerable: false },
+      { id: "wrecked", name: "KO", x: 0, z: -20, yaw: 0, isWrecked: true, hasShield: false, isInvulnerable: false },
+      { id: "far", name: "FAR", x: 0, z: -(WEAPONS.missile.maxRange + 15), yaw: 0, isWrecked: false, hasShield: false, isInvulnerable: false },
+      { id: "wide", name: "WIDE", x: 40, z: -5, yaw: 0, isWrecked: false, hasShield: false, isInvulnerable: false },
+      { id: "mid", name: "SORA", x: 2, z: -42, yaw: 0, isWrecked: false, hasShield: false, isInvulnerable: false },
+      { id: "farther", name: "NOVA", x: 0, z: -78, yaw: 0, isWrecked: false, hasShield: false, isInvulnerable: false },
+    ];
+
+    const locked = findMissileLockTarget("self", 0, 0, 0, candidates);
+    expect(locked).not.toBeNull();
+    expect(locked!.id).toBe("mid");
+    expect(locked!.name).toBe("SORA");
+    expect(locked!.distance).toBeCloseTo(Math.hypot(2, 42), 3);
+  });
+
+  it("steers a homing missile toward its target, advances forward, and expires after duration", () => {
+    const targetRight = {
+      id: "ai-kairo",
+      name: "KAIRO",
+      x: 20,
+      z: -30,
+      yaw: 0,
+      isWrecked: false,
+      hasShield: false,
+      isInvulnerable: false,
+    };
+
+    const step1 = stepHomingMissile({ x: 0, z: 0, yaw: 0, age: 0 }, targetRight, 0.1);
+    // Turning right decreases yaw in Three.js -Z forward convention
+    expect(step1.yaw).toBeLessThan(0);
+    expect(step1.z).toBeLessThan(0);
+    expect(Math.hypot(step1.x, step1.z)).toBeCloseTo(COMBAT_CONFIG.missileSpeedMs * 0.1, 3);
+    expect(step1.expired).toBe(false);
+
+    const expired = stepHomingMissile(
+      { x: 0, z: 0, yaw: 0, age: WEAPONS.missile.duration - 0.01 },
+      null,
+      0.05,
+    );
+    expect(expired.expired).toBe(true);
+    expect(checkCircleHit(0, 0, 1.5, 1.5, 2.5)).toBe(true);
+    expect(checkCircleHit(0, 0, 5, 0, 2.5)).toBe(false);
+  });
+
+  it("triggers AI weapons tactically for incoming missiles, close chasers, and locked targets", () => {
+    const base = {
+      difficulty: "hard" as const,
+      aggression: 0.9,
+      selfId: "ai-1",
+      x: 0,
+      z: 0,
+      yaw: 0,
+      hpRatio: 1,
+      hasIncomingMissile: false,
+      maxCurvatureAhead: 0.002,
+      lockedTarget: null,
+      candidates: [],
+      random01: 0.01,
+      dt: 0.1,
+    };
+
+    expect(decideAiWeaponUse({ ...base, weapon: "shield", hasIncomingMissile: true })).toBe(true);
+    expect(decideAiWeaponUse({ ...base, weapon: "shield", hasIncomingMissile: false })).toBe(false);
+    expect(
+      decideAiWeaponUse({
+        ...base,
+        weapon: "missile",
+        lockedTarget: { id: "player", name: "YOU", distance: 35, angleRad: 0.05 },
+      }),
+    ).toBe(true);
+    expect(decideAiWeaponUse({ ...base, weapon: "missile", lockedTarget: null })).toBe(false);
+    expect(
+      decideAiWeaponUse({
+        ...base,
+        weapon: "mine",
+        candidates: [
+          {
+            id: "player",
+            name: "YOU",
+            x: 1,
+            z: 12,
+            yaw: 0,
+            isWrecked: false,
+            hasShield: false,
+            isInvulnerable: false,
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(decideAiWeaponUse({ ...base, weapon: "nitro", maxCurvatureAhead: 0.02 })).toBe(false);
+    expect(decideAiWeaponUse({ ...base, weapon: "nitro", maxCurvatureAhead: 0.002 })).toBe(true);
   });
 });

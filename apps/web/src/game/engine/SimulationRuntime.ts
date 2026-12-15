@@ -1,8 +1,10 @@
 import {
   AI_ROSTER,
+  COMBAT_CONFIG,
   DEFAULT_TEST_VEHICLE,
   PHYSICS_CONFIG,
   RACE_CONFIG,
+  WEAPONS,
   WORLD_CONFIG,
   getVehicleById,
   type AiDifficulty,
@@ -17,26 +19,68 @@ import {
   type Vec3,
   type VehicleId,
   type VehicleStats,
+  type WeaponType,
 } from "@rumble-rush/shared";
 import {
   advanceCheckpointByIndex,
+  checkCircleHit,
   computeAiControlInput,
   computeArcadeGear,
   computeArcadeVehicleStep,
   computeRaceProgressScore,
   computeWallImpactDamage,
+  decideAiWeaponUse,
   evaluateCheckpointProgress,
+  findMissileLockTarget,
   getNeonCanyonTrack,
   projectOntoTrack,
   rankRacers,
   resolveVehiclePairCollision,
+  rollPickupWeapon,
+  stepHomingMissile,
   type ArcadeStepResult,
   type CollidableVehicle,
+  type CombatTarget,
   type GeneratedTrack,
+  type LockedTarget,
   type NearbyRacer,
   type RacerProgressEntry,
 } from "@rumble-rush/game-logic";
 import { inputManager } from "./InputManager";
+
+export interface MutablePickupState {
+  id: string;
+  index: number;
+  position: Vec3;
+  yaw: number;
+  active: boolean;
+  respawnTimer: number;
+}
+
+export interface MutableMissile {
+  active: boolean;
+  seq: number;
+  ownerId: string;
+  ownerName: string;
+  targetId: string | null;
+  x: number;
+  z: number;
+  yaw: number;
+  age: number;
+}
+
+export interface MutableMine {
+  active: boolean;
+  seq: number;
+  ownerId: string;
+  ownerName: string;
+  x: number;
+  z: number;
+  age: number;
+  armed: boolean;
+}
+
+type DamageOutcome = "damaged" | "wrecked" | "blocked" | "ignored";
 
 export interface MutableVehicleRuntime {
   position: Vec3;
@@ -55,6 +99,14 @@ export interface MutableVehicleRuntime {
   maxDurability: number;
   wreckTimer: number;
   invulnerableTimer: number;
+  weapon: WeaponType | null;
+  weaponCooldown: number;
+  weaponCooldownMax: number;
+  shieldTimer: number;
+  shieldFlashTimer: number;
+  nitroSurgeTimer: number;
+  hitsLanded: number;
+  takedowns: number;
   driftCharge: number;
   driftTier: DriftTier;
   miniTurboRemaining: number;
@@ -84,6 +136,14 @@ export interface MutableAiRacer {
   boost: number;
   durability: number;
   maxDurability: number;
+  weapon: WeaponType | null;
+  weaponCooldown: number;
+  weaponCooldownMax: number;
+  shieldTimer: number;
+  shieldFlashTimer: number;
+  nitroSurgeTimer: number;
+  hitsLanded: number;
+  takedowns: number;
   driftCharge: number;
   driftTier: DriftTier;
   miniTurboRemaining: number;
@@ -129,6 +189,18 @@ export type GameEvent =
   | { type: "WALL_IMPACT"; position: Vec3; intensity: number; isPlayer: boolean }
   | { type: "VEHICLE_COLLISION"; position: Vec3; intensity: number; involvesPlayer: boolean }
   | { type: "PLAYER_DAMAGED"; amount: number; remaining: number }
+  | { type: "PICKUP_COLLECTED"; weapon: WeaponType; position: Vec3; isPlayer: boolean }
+  | { type: "WEAPON_USED"; weapon: WeaponType; position: Vec3; yaw: number; isPlayer: boolean; ownerName: string }
+  | {
+      type: "WEAPON_HIT";
+      weapon: "missile" | "mine";
+      position: Vec3;
+      victimIsPlayer: boolean;
+      attackerIsPlayer: boolean;
+      victimName: string;
+      attackerName: string;
+      blockedByShield: boolean;
+    }
   | { type: "RACER_WRECKED"; id: string; name: string; position: Vec3; isPlayer: boolean; byPlayer: boolean }
   | { type: "LANDING"; position: Vec3; speed: number }
   | { type: "COUNTDOWN_TICK"; value: number }
@@ -189,6 +261,11 @@ export class SimulationRuntime {
   public difficulty: AiDifficulty = "medium";
   public readonly vehicle: MutableVehicleRuntime;
   public opponents: MutableAiRacer[] = [];
+  public readonly pickups: MutablePickupState[];
+  public readonly missiles: MutableMissile[];
+  public readonly mines: MutableMine[];
+  public lockedTarget: LockedTarget | null = null;
+  public incomingMissileWarning = false;
 
   public phase: RuntimePhase = "menu";
   public checkpointIndex = 0;
@@ -221,18 +298,51 @@ export class SimulationRuntime {
   private wrongWayTimer = 0;
   private lastWallImpactAt = -10;
   private playerDamageCooldown = 0;
+  private combatSeed = 0x51f15e;
+  private missileSeq = 1;
+  private mineSeq = 1;
   private readonly boostPadCooldowns = new Map<string, number>();
   private clockSeconds = 0;
   private readonly hudListeners = new Set<HudListener>();
   private readonly eventListeners = new Set<EventListener>();
 
-  // Pre-allocated collision / ranking scratch arrays to avoid per-frame GC churn
+  // Pre-allocated collision / ranking / combat scratch arrays to avoid per-frame GC churn
   private readonly collidables: CollidableVehicle[] = [];
   private readonly nearbyScratch: NearbyRacer[] = [];
   private readonly progressScratch: RacerProgressEntry[] = [];
+  private readonly combatTargetsScratch: CombatTarget[] = [];
 
   constructor() {
     const spawn = this.getMenuSpawnTransform();
+    this.pickups = this.track.pickupPads.map((pad, index) => ({
+      id: pad.id,
+      index,
+      position: [pad.position[0], pad.position[1], pad.position[2]],
+      yaw: pad.yaw,
+      active: false,
+      respawnTimer: 0,
+    }));
+    this.missiles = Array.from({ length: COMBAT_CONFIG.maxActiveMissiles }, () => ({
+      active: false,
+      seq: 0,
+      ownerId: "",
+      ownerName: "",
+      targetId: null,
+      x: 0,
+      z: 0,
+      yaw: 0,
+      age: 0,
+    }));
+    this.mines = Array.from({ length: COMBAT_CONFIG.maxActiveMines }, () => ({
+      active: false,
+      seq: 0,
+      ownerId: "",
+      ownerName: "",
+      x: 0,
+      z: 0,
+      age: 0,
+      armed: false,
+    }));
     this.vehicle = {
       position: [...spawn.position] as Vec3,
       yaw: spawn.yaw,
@@ -250,6 +360,14 @@ export class SimulationRuntime {
       maxDurability: this.stats.maxDurability,
       wreckTimer: 0,
       invulnerableTimer: 0,
+      weapon: null,
+      weaponCooldown: 0,
+      weaponCooldownMax: 0,
+      shieldTimer: 0,
+      shieldFlashTimer: 0,
+      nitroSurgeTimer: 0,
+      hitsLanded: 0,
+      takedowns: 0,
       driftCharge: 0,
       driftTier: 0,
       miniTurboRemaining: 0,
@@ -262,6 +380,39 @@ export class SimulationRuntime {
       driftDirection: 0,
       landingImpulse: 0,
     };
+  }
+
+  private nextCombatRand(): number {
+    let s = (this.combatSeed + 0x6d2b79f5) >>> 0;
+    this.combatSeed = s;
+    s = Math.imul(s ^ (s >>> 15), 1 | s);
+    s = (s + Math.imul(s ^ (s >>> 7), 61 | s)) ^ s;
+    return ((s ^ (s >>> 14)) >>> 0) / 4294967296;
+  }
+
+  private resetCombatArena(enablePickups: boolean): void {
+    for (const pad of this.pickups) {
+      pad.active = enablePickups;
+      pad.respawnTimer = 0;
+    }
+    for (const m of this.missiles) {
+      m.active = false;
+      m.targetId = null;
+      m.age = 0;
+    }
+    for (const mine of this.mines) {
+      mine.active = false;
+      mine.armed = false;
+      mine.age = 0;
+    }
+    this.lockedTarget = null;
+    this.incomingMissileWarning = false;
+    this.vehicle.weapon = null;
+    this.vehicle.weaponCooldown = 0;
+    this.vehicle.weaponCooldownMax = 0;
+    this.vehicle.shieldTimer = 0;
+    this.vehicle.shieldFlashTimer = 0;
+    this.vehicle.nitroSurgeTimer = 0;
   }
 
   public hydrateRecords(): TrackPersonalBest {
@@ -332,6 +483,14 @@ export class SimulationRuntime {
         boost: 100,
         durability: stats.maxDurability,
         maxDurability: stats.maxDurability,
+        weapon: null,
+        weaponCooldown: 0,
+        weaponCooldownMax: 0,
+        shieldTimer: 0,
+        shieldFlashTimer: 0,
+        nitroSurgeTimer: 0,
+        hitsLanded: 0,
+        takedowns: 0,
         driftCharge: 0,
         driftTier: 0,
         miniTurboRemaining: 0,
@@ -362,6 +521,8 @@ export class SimulationRuntime {
     this.checkpointIndex = 0;
     this.lap = 1;
     this.playerWrecks = 0;
+    this.vehicle.hitsLanded = 0;
+    this.vehicle.takedowns = 0;
     this.raceTimeMs = 0;
     this.currentLapMs = 0;
     this.lapTimesMs = [];
@@ -369,6 +530,8 @@ export class SimulationRuntime {
     this.wrongWayTimer = 0;
     this.playerDamageCooldown = 0;
     this.boostPadCooldowns.clear();
+    this.combatSeed = (this.combatSeed + 0x9e3779b9) >>> 0;
+    this.resetCombatArena(this.soloMode === "race");
     this.opponents = this.buildOpponentsForGrid();
     this.racePosition = this.soloMode === "race" ? PLAYER_GRID_SLOT_RACE + 1 : 1;
 
@@ -392,6 +555,7 @@ export class SimulationRuntime {
     this.vehicle.isWrongWay = false;
     this.vehicle.wreckTimer = 0;
     this.vehicle.invulnerableTimer = 0;
+    this.resetCombatArena(false);
     this.opponents = [];
     this.queueTeleport(this.getMenuSpawnTransform(), true, true);
     this.emitHudSnapshot();
@@ -465,10 +629,15 @@ export class SimulationRuntime {
     return this.soloMode === "race" && this.phase === "racing";
   }
 
-  private applyPlayerDamage(amount: number): void {
-    if (!this.isDamageEnabled() || amount <= 0) return;
-    if (this.vehicle.wreckTimer > 0 || this.vehicle.invulnerableTimer > 0) return;
-    if (this.playerDamageCooldown > 0) return;
+  private applyPlayerDamage(amount: number, ignoreCooldown = false): DamageOutcome {
+    if (!this.isDamageEnabled() || amount <= 0) return "ignored";
+    if (this.vehicle.wreckTimer > 0 || this.vehicle.invulnerableTimer > 0) return "ignored";
+    if (this.vehicle.shieldTimer > 0) {
+      this.vehicle.shieldFlashTimer = 0.28;
+      this.cameraShake = Math.max(this.cameraShake, 0.14);
+      return "blocked";
+    }
+    if (!ignoreCooldown && this.playerDamageCooldown > 0) return "ignored";
 
     this.playerDamageCooldown = 0.32;
     this.vehicle.durability = Math.max(0, this.vehicle.durability - amount);
@@ -478,14 +647,18 @@ export class SimulationRuntime {
       remaining: this.vehicle.durability,
     });
 
+    let outcome: DamageOutcome = "damaged";
     if (this.vehicle.durability <= 0) {
       this.vehicle.wreckTimer = WRECK_DURATION_S;
       this.vehicle.isBoosting = false;
       this.vehicle.isDrifting = false;
       this.vehicle.driftCharge = 0;
       this.vehicle.driftTier = 0;
+      this.vehicle.shieldTimer = 0;
+      this.vehicle.nitroSurgeTimer = 0;
       this.playerWrecks += 1;
       this.cameraShake = 0.55;
+      outcome = "wrecked";
       this.emitEvent({
         type: "RACER_WRECKED",
         id: "player",
@@ -496,11 +669,22 @@ export class SimulationRuntime {
       });
     }
     this.emitHudSnapshot();
+    return outcome;
   }
 
-  private applyAiDamage(ai: MutableAiRacer, amount: number, byPlayer: boolean): void {
-    if (!this.isDamageEnabled() || amount <= 0) return;
-    if (ai.wreckTimer > 0 || ai.invulnerableTimer > 0 || ai.damageCooldown > 0) return;
+  private applyAiDamage(
+    ai: MutableAiRacer,
+    amount: number,
+    byPlayer: boolean,
+    ignoreCooldown = false,
+  ): DamageOutcome {
+    if (!this.isDamageEnabled() || amount <= 0) return "ignored";
+    if (ai.wreckTimer > 0 || ai.invulnerableTimer > 0) return "ignored";
+    if (ai.shieldTimer > 0) {
+      ai.shieldFlashTimer = 0.28;
+      return "blocked";
+    }
+    if (!ignoreCooldown && ai.damageCooldown > 0) return "ignored";
 
     ai.damageCooldown = 0.32;
     ai.durability = Math.max(0, ai.durability - amount);
@@ -508,7 +692,12 @@ export class SimulationRuntime {
       ai.wreckTimer = WRECK_DURATION_S;
       ai.isBoosting = false;
       ai.isDrifting = false;
+      ai.shieldTimer = 0;
+      ai.nitroSurgeTimer = 0;
       ai.wrecks += 1;
+      if (byPlayer) {
+        this.vehicle.takedowns += 1;
+      }
       this.emitEvent({
         type: "RACER_WRECKED",
         id: ai.profile.id,
@@ -517,7 +706,9 @@ export class SimulationRuntime {
         isPlayer: false,
         byPlayer,
       });
+      return "wrecked";
     }
+    return "damaged";
   }
 
   public onCheckpointSensor(index: number): void {
@@ -654,6 +845,7 @@ export class SimulationRuntime {
         estimated: false,
         lap: this.totalLaps,
         wrecks: this.playerWrecks,
+        takedowns: this.vehicle.takedowns,
         accentColor: this.stats.livery.accent,
       },
     ];
@@ -690,6 +882,7 @@ export class SimulationRuntime {
         estimated,
         lap: ai.lap,
         wrecks: ai.wrecks,
+        takedowns: ai.takedowns,
         accentColor: ai.profile.livery.accent,
       });
     }
@@ -734,6 +927,8 @@ export class SimulationRuntime {
       bestLapMs,
       lapTimesMs: [...this.lapTimesMs],
       wrecks: this.playerWrecks,
+      hitsLanded: this.vehicle.hitsLanded,
+      takedowns: this.vehicle.takedowns,
       standings,
       isNewBestRace,
       isNewBestLap,
@@ -1032,6 +1227,442 @@ export class SimulationRuntime {
     return null;
   }
 
+  public usePlayerWeapon(): boolean {
+    if (!this.isDamageEnabled()) return false;
+    if (this.vehicle.wreckTimer > 0) return false;
+    if (!this.vehicle.weapon || this.vehicle.weaponCooldown > 0) return false;
+
+    const weapon = this.vehicle.weapon;
+    const fired = this.fireWeapon(
+      "player",
+      "YOU",
+      weapon,
+      this.vehicle.position[0],
+      this.vehicle.position[2],
+      this.vehicle.yaw,
+      this.lockedTarget ? this.lockedTarget.id : null,
+      true,
+    );
+    if (!fired) return false;
+
+    const cfg = WEAPONS[weapon];
+    this.vehicle.weapon = null;
+    this.vehicle.weaponCooldown = cfg.cooldown;
+    this.vehicle.weaponCooldownMax = cfg.cooldown;
+    if (weapon === "missile") {
+      this.lockedTarget = null;
+    }
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  private fireWeapon(
+    ownerId: string,
+    ownerName: string,
+    weapon: WeaponType,
+    x: number,
+    z: number,
+    yaw: number,
+    preferredTargetId: string | null,
+    isPlayer: boolean,
+  ): boolean {
+    const cfg = WEAPONS[weapon];
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+
+    if (weapon === "nitro") {
+      if (isPlayer) {
+        this.vehicle.padBoostRemaining = Math.max(this.vehicle.padBoostRemaining, cfg.duration);
+        this.vehicle.nitroSurgeTimer = cfg.duration;
+        this.vehicle.boost = 100;
+        this.cameraShake = Math.max(this.cameraShake, 0.3);
+      } else {
+        const ai = this.opponents.find((o) => o.profile.id === ownerId);
+        if (ai) {
+          ai.padBoostRemaining = Math.max(ai.padBoostRemaining, cfg.duration);
+          ai.nitroSurgeTimer = cfg.duration;
+          ai.boost = 100;
+        }
+      }
+    } else if (weapon === "shield") {
+      if (isPlayer) {
+        this.vehicle.shieldTimer = cfg.duration;
+        this.vehicle.shieldFlashTimer = 0.22;
+      } else {
+        const ai = this.opponents.find((o) => o.profile.id === ownerId);
+        if (ai) {
+          ai.shieldTimer = cfg.duration;
+          ai.shieldFlashTimer = 0.22;
+        }
+      }
+    } else if (weapon === "mine") {
+      let slot = this.mines.find((m) => !m.active);
+      if (!slot) {
+        slot = this.mines.reduce((oldest, m) => (m.seq < oldest.seq ? m : oldest), this.mines[0]!);
+      }
+      slot.active = true;
+      slot.seq = this.mineSeq++;
+      slot.ownerId = ownerId;
+      slot.ownerName = ownerName;
+      slot.x = x - fx * COMBAT_CONFIG.mineDropOffsetM;
+      slot.z = z - fz * COMBAT_CONFIG.mineDropOffsetM;
+      slot.age = 0;
+      slot.armed = false;
+    } else {
+      // Homing missile
+      let slot = this.missiles.find((m) => !m.active);
+      if (!slot) {
+        slot = this.missiles.reduce(
+          (oldest, m) => (m.seq < oldest.seq ? m : oldest),
+          this.missiles[0]!,
+        );
+      }
+      slot.active = true;
+      slot.seq = this.missileSeq++;
+      slot.ownerId = ownerId;
+      slot.ownerName = ownerName;
+      slot.targetId = preferredTargetId;
+      slot.x = x + fx * COMBAT_CONFIG.missileSpawnOffsetM;
+      slot.z = z + fz * COMBAT_CONFIG.missileSpawnOffsetM;
+      slot.yaw = yaw;
+      slot.age = 0;
+      if (isPlayer) {
+        this.cameraShake = Math.max(this.cameraShake, 0.22);
+      }
+    }
+
+    this.emitEvent({
+      type: "WEAPON_USED",
+      weapon,
+      position: [x, 0.2, z],
+      yaw,
+      isPlayer,
+      ownerName,
+    });
+    return true;
+  }
+
+  private stepCombat(dt: number): void {
+    // Always tick down active player combat timers cleanly
+    if (this.vehicle.weaponCooldown > 0) {
+      this.vehicle.weaponCooldown = Math.max(0, this.vehicle.weaponCooldown - dt);
+    }
+    if (this.vehicle.shieldTimer > 0) {
+      this.vehicle.shieldTimer = Math.max(0, this.vehicle.shieldTimer - dt);
+    }
+    if (this.vehicle.shieldFlashTimer > 0) {
+      this.vehicle.shieldFlashTimer = Math.max(0, this.vehicle.shieldFlashTimer - dt);
+    }
+    if (this.vehicle.nitroSurgeTimer > 0) {
+      this.vehicle.nitroSurgeTimer = Math.max(0, this.vehicle.nitroSurgeTimer - dt);
+    }
+
+    for (const ai of this.opponents) {
+      if (ai.weaponCooldown > 0) ai.weaponCooldown = Math.max(0, ai.weaponCooldown - dt);
+      if (ai.shieldTimer > 0) ai.shieldTimer = Math.max(0, ai.shieldTimer - dt);
+      if (ai.shieldFlashTimer > 0) ai.shieldFlashTimer = Math.max(0, ai.shieldFlashTimer - dt);
+      if (ai.nitroSurgeTimer > 0) ai.nitroSurgeTimer = Math.max(0, ai.nitroSurgeTimer - dt);
+    }
+
+    if (!this.isDamageEnabled()) {
+      this.lockedTarget = null;
+      this.incomingMissileWarning = false;
+      return;
+    }
+
+    const totalRacers = 1 + this.opponents.length;
+
+    // 1. Respawn & collect pickup pads
+    for (const pad of this.pickups) {
+      if (!pad.active) {
+        pad.respawnTimer -= dt;
+        if (pad.respawnTimer <= 0) {
+          pad.active = true;
+          pad.respawnTimer = 0;
+        }
+        continue;
+      }
+
+      if (
+        this.vehicle.weapon === null &&
+        this.vehicle.wreckTimer <= 0 &&
+        checkCircleHit(
+          this.vehicle.position[0],
+          this.vehicle.position[2],
+          pad.position[0],
+          pad.position[2],
+          COMBAT_CONFIG.pickupCollectRadius,
+        )
+      ) {
+        const rolled = rollPickupWeapon(this.racePosition, totalRacers, this.nextCombatRand());
+        this.vehicle.weapon = rolled;
+        pad.active = false;
+        pad.respawnTimer = COMBAT_CONFIG.pickupRespawnSeconds;
+        this.emitEvent({
+          type: "PICKUP_COLLECTED",
+          weapon: rolled,
+          position: [pad.position[0], pad.position[1], pad.position[2]],
+          isPlayer: true,
+        });
+        this.emitHudSnapshot();
+        continue;
+      }
+
+      for (const ai of this.opponents) {
+        if (ai.weapon !== null || ai.wreckTimer > 0) continue;
+        if (
+          checkCircleHit(
+            ai.position[0],
+            ai.position[2],
+            pad.position[0],
+            pad.position[2],
+            COMBAT_CONFIG.pickupCollectRadius,
+          )
+        ) {
+          const rolled = rollPickupWeapon(ai.racePosition, totalRacers, this.nextCombatRand());
+          ai.weapon = rolled;
+          pad.active = false;
+          pad.respawnTimer = COMBAT_CONFIG.pickupRespawnSeconds;
+          this.emitEvent({
+            type: "PICKUP_COLLECTED",
+            weapon: rolled,
+            position: [pad.position[0], pad.position[1], pad.position[2]],
+            isPlayer: false,
+          });
+          break;
+        }
+      }
+    }
+
+    // 2. Refresh shared combat target list
+    this.combatTargetsScratch.length = 0;
+    this.combatTargetsScratch.push({
+      id: "player",
+      name: "YOU",
+      x: this.vehicle.position[0],
+      z: this.vehicle.position[2],
+      yaw: this.vehicle.yaw,
+      isWrecked: this.vehicle.wreckTimer > 0,
+      hasShield: this.vehicle.shieldTimer > 0,
+      isInvulnerable: this.vehicle.invulnerableTimer > 0,
+    });
+    for (const ai of this.opponents) {
+      this.combatTargetsScratch.push({
+        id: ai.profile.id,
+        name: ai.profile.name,
+        x: ai.position[0],
+        z: ai.position[2],
+        yaw: ai.yaw,
+        isWrecked: ai.wreckTimer > 0,
+        hasShield: ai.shieldTimer > 0,
+        isInvulnerable: ai.invulnerableTimer > 0,
+      });
+    }
+
+    const findTargetById = (id: string | null): CombatTarget | null => {
+      if (!id) return null;
+      return this.combatTargetsScratch.find((c) => c.id === id) ?? null;
+    };
+
+    // 3. Player lock-on indicator when holding a missile
+    if (this.vehicle.weapon === "missile" && this.vehicle.wreckTimer <= 0) {
+      this.lockedTarget = findMissileLockTarget(
+        "player",
+        this.vehicle.position[0],
+        this.vehicle.position[2],
+        this.vehicle.yaw,
+        this.combatTargetsScratch,
+      );
+    } else {
+      this.lockedTarget = null;
+    }
+
+    const halfRoad = this.track.roadWidth * 0.5;
+    let incomingToPlayer = false;
+
+    const applyOrdnanceHit = (
+      weapon: "missile" | "mine",
+      ownerId: string,
+      ownerName: string,
+      victim: CombatTarget,
+      hitX: number,
+      hitZ: number,
+    ): void => {
+      const dmg = WEAPONS[weapon].damage;
+      const attackerIsPlayer = ownerId === "player";
+      const victimIsPlayer = victim.id === "player";
+      const slowFactor = weapon === "mine" ? 0.54 : 0.64;
+
+      let outcome: DamageOutcome = "ignored";
+      if (victimIsPlayer) {
+        outcome = this.applyPlayerDamage(dmg, true);
+        if (outcome === "damaged" || outcome === "wrecked") {
+          this.vehicle.vx *= slowFactor;
+          this.vehicle.vz *= slowFactor;
+          this.cameraShake = Math.max(this.cameraShake, 0.42);
+        }
+      } else {
+        const ai = this.opponents.find((o) => o.profile.id === victim.id);
+        if (ai) {
+          outcome = this.applyAiDamage(ai, dmg, attackerIsPlayer, true);
+          if (outcome === "damaged" || outcome === "wrecked") {
+            ai.vx *= slowFactor;
+            ai.vz *= slowFactor;
+          }
+          if (outcome === "wrecked" && !attackerIsPlayer) {
+            const attackerAi = this.opponents.find((o) => o.profile.id === ownerId);
+            if (attackerAi) attackerAi.takedowns += 1;
+          }
+        }
+      }
+
+      const blockedByShield = outcome === "blocked";
+      if ((outcome === "damaged" || outcome === "wrecked") && attackerIsPlayer && !victimIsPlayer) {
+        this.vehicle.hitsLanded += 1;
+      }
+
+      this.emitEvent({
+        type: "WEAPON_HIT",
+        weapon,
+        position: [hitX, 0.35, hitZ],
+        victimIsPlayer,
+        attackerIsPlayer,
+        victimName: victim.name,
+        attackerName: ownerName,
+        blockedByShield,
+      });
+    };
+
+    // 4. Advance homing missiles
+    for (const m of this.missiles) {
+      if (!m.active) continue;
+      const target = findTargetById(m.targetId);
+      const next = stepHomingMissile(m, target, dt);
+      m.x = next.x;
+      m.z = next.z;
+      m.yaw = next.yaw;
+      m.age = next.age;
+
+      if (next.expired) {
+        m.active = false;
+        continue;
+      }
+
+      // Check track boundary so unguided missiles detonate on canyon walls
+      const proj = projectOntoTrack(this.track, m.x, m.z, m.yaw);
+      if (proj.lateralDistance > halfRoad + 2.2) {
+        m.active = false;
+        this.emitEvent({
+          type: "WALL_IMPACT",
+          position: [m.x, 0.9, m.z],
+          intensity: 0.85,
+          isPlayer: false,
+        });
+        continue;
+      }
+
+      let detonated = false;
+      for (const candidate of this.combatTargetsScratch) {
+        if (candidate.id === m.ownerId || candidate.isWrecked) continue;
+        if (checkCircleHit(m.x, m.z, candidate.x, candidate.z, COMBAT_CONFIG.missileHitRadius)) {
+          applyOrdnanceHit("missile", m.ownerId, m.ownerName, candidate, m.x, m.z);
+          m.active = false;
+          detonated = true;
+          break;
+        }
+      }
+      if (!detonated && m.targetId === "player") {
+        incomingToPlayer = true;
+      }
+    }
+    this.incomingMissileWarning = incomingToPlayer;
+
+    // 5. Advance pulse mines
+    for (const mine of this.mines) {
+      if (!mine.active) continue;
+      mine.age += dt;
+      if (mine.age >= WEAPONS.mine.duration) {
+        mine.active = false;
+        continue;
+      }
+      if (!mine.armed && mine.age >= COMBAT_CONFIG.mineArmDelaySeconds) {
+        mine.armed = true;
+      }
+      if (!mine.armed) continue;
+
+      for (const candidate of this.combatTargetsScratch) {
+        if (candidate.isWrecked) continue;
+        if (candidate.id === mine.ownerId && mine.age < 1.5) continue;
+        if (checkCircleHit(mine.x, mine.z, candidate.x, candidate.z, COMBAT_CONFIG.mineTriggerRadius)) {
+          applyOrdnanceHit("mine", mine.ownerId, mine.ownerName, candidate, mine.x, mine.z);
+          mine.active = false;
+          break;
+        }
+      }
+    }
+
+    // 6. AI tactical weapon usage
+    const sampleCount = this.track.samples.length;
+    for (const ai of this.opponents) {
+      if (!ai.weapon || ai.weaponCooldown > 0 || ai.wreckTimer > 0) continue;
+
+      let maxCurvatureAhead = 0;
+      for (const offset of [2, 5, 9]) {
+        const s = this.track.samples[(ai.sampleIndex + offset) % sampleCount]!;
+        const c = Math.abs(s.curvature);
+        if (c > maxCurvatureAhead) maxCurvatureAhead = c;
+      }
+
+      const aiLock =
+        ai.weapon === "missile"
+          ? findMissileLockTarget(
+              ai.profile.id,
+              ai.position[0],
+              ai.position[2],
+              ai.yaw,
+              this.combatTargetsScratch,
+            )
+          : null;
+      const aiIncoming =
+        ai.weapon === "shield" &&
+        this.missiles.some((m) => m.active && m.targetId === ai.profile.id);
+
+      const shouldFire = decideAiWeaponUse({
+        weapon: ai.weapon,
+        difficulty: this.difficulty,
+        aggression: ai.profile.aggression,
+        selfId: ai.profile.id,
+        x: ai.position[0],
+        z: ai.position[2],
+        yaw: ai.yaw,
+        hpRatio: ai.maxDurability > 0 ? ai.durability / ai.maxDurability : 1,
+        hasIncomingMissile: aiIncoming,
+        maxCurvatureAhead,
+        lockedTarget: aiLock,
+        candidates: this.combatTargetsScratch,
+        random01: this.nextCombatRand(),
+        dt,
+      });
+
+      if (shouldFire) {
+        const chosen = ai.weapon;
+        this.fireWeapon(
+          ai.profile.id,
+          ai.profile.name,
+          chosen,
+          ai.position[0],
+          ai.position[2],
+          ai.yaw,
+          aiLock ? aiLock.id : null,
+          false,
+        );
+        ai.weapon = null;
+        ai.weaponCooldown = WEAPONS[chosen].cooldown;
+        ai.weaponCooldownMax = WEAPONS[chosen].cooldown;
+      }
+    }
+  }
+
   public stepVehicle(body: PhysicsBodySnapshot, dt: number): PlayerStepOutput {
     const safeDt = Math.min(Math.max(dt, 0.001), PHYSICS_CONFIG.maxFrameDelta);
     this.clockSeconds += safeDt;
@@ -1135,9 +1766,10 @@ export class SimulationRuntime {
     this.vehicle.isDrifting = result.isDrifting && !isWrecked;
     this.vehicle.lookBack = canDrive && rawInput.lookBack;
 
-    // Step AI rivals and resolve 8-car pairwise collisions
+    // Step AI rivals, resolve 8-car pairwise collisions, and step combat pickups/weapons
     this.stepOpponents(safeDt);
     const collisionPos = this.resolveAllVehicleCollisions();
+    this.stepCombat(safeDt);
 
     const targetDriftDir = this.vehicle.isDrifting ? Math.sign(activeInput.steering) : 0;
     this.vehicle.driftDirection +=
@@ -1276,6 +1908,17 @@ export class SimulationRuntime {
         color: ai.profile.livery.accent,
         isWrecked: ai.wreckTimer > 0,
       })),
+      weapon: this.vehicle.weapon,
+      weaponCooldown: this.vehicle.weaponCooldown,
+      weaponCooldownMax: this.vehicle.weaponCooldownMax,
+      shieldRemaining: this.vehicle.shieldTimer,
+      shieldDuration: WEAPONS.shield.duration,
+      nitroSurgeRemaining: this.vehicle.nitroSurgeTimer,
+      lockedTargetName: this.lockedTarget ? this.lockedTarget.name : null,
+      lockedTargetDistance: this.lockedTarget ? Math.round(this.lockedTarget.distance) : null,
+      incomingMissileWarning: this.incomingMissileWarning,
+      hitsLanded: this.vehicle.hitsLanded,
+      takedowns: this.vehicle.takedowns,
       tick: this.tick,
     };
   }

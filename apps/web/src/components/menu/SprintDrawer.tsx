@@ -5,6 +5,7 @@ import {
   SPRINT_1_CHECKLIST,
   SPRINT_2_CHECKLIST,
   SPRINT_3_CHECKLIST,
+  SPRINT_4_CHECKLIST,
   type MobileControlMode,
   type QualityPreset,
 } from "@rumble-rush/shared";
@@ -45,6 +46,7 @@ export function SprintDrawer() {
   const s1Done = SPRINT_1_CHECKLIST.filter((i) => i.completed).length;
   const s2Done = SPRINT_2_CHECKLIST.filter((i) => i.completed).length;
   const s3Done = SPRINT_3_CHECKLIST.filter((i) => i.completed).length;
+  const s4Done = SPRINT_4_CHECKLIST.filter((i) => i.completed).length;
 
   const gyroStatusLabel =
     gyroPermission === "granted"
@@ -62,9 +64,9 @@ export function SprintDrawer() {
     >
       <div className="flex items-center justify-between">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-slate-400">
-            Sprint 3 ({s3Done}/{SPRINT_3_CHECKLIST.length}) · S1 ({s1Done}/
-            {SPRINT_1_CHECKLIST.length}) · S2 ({s2Done}/{SPRINT_2_CHECKLIST.length})
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-slate-400">
+            Sprint 4 ({s4Done}/{SPRINT_4_CHECKLIST.length}) · S1–S3 ({s1Done + s2Done + s3Done}/
+            {SPRINT_1_CHECKLIST.length + SPRINT_2_CHECKLIST.length + SPRINT_3_CHECKLIST.length})
           </p>
           <h2 className="mt-0.5 font-display text-2xl font-bold italic uppercase text-white">
             Pengaturan &amp; Status
@@ -262,10 +264,10 @@ export function SprintDrawer() {
         {/* Sprint Checklists */}
         <section>
           <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-amber-300">
-            Sprint 3 — Gameplay Systems
+            Sprint 4 — Combat System
           </p>
           <ul className="mt-2.5 space-y-2">
-            {SPRINT_3_CHECKLIST.map((item) => (
+            {SPRINT_4_CHECKLIST.map((item) => (
               <li
                 key={item.id}
                 className="flex items-center gap-3 rounded-lg bg-slate-900/70 px-3 py-2 text-sm text-slate-200"
@@ -273,6 +275,23 @@ export function SprintDrawer() {
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
                   <Check className="h-3.5 w-3.5" />
                 </span>
+                <span>{item.label}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section>
+          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-slate-400">
+            Sprint 3 — Gameplay Systems
+          </p>
+          <ul className="mt-2.5 space-y-1.5">
+            {SPRINT_3_CHECKLIST.map((item) => (
+              <li
+                key={item.id}
+                className="flex items-center gap-3 rounded-lg bg-slate-900/50 px-3 py-1.5 text-xs text-slate-300"
+              >
+                <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                 <span>{item.label}</span>
               </li>
             ))}

@@ -1,3 +1,5 @@
+import type { WeaponType } from "../config/weapons";
+
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
 export type Quat = [number, number, number, number];
@@ -124,6 +126,17 @@ export interface HudTelemetry {
   position: Vec3;
   headingRad: number;
   opponents: MinimapRacer[];
+  weapon: WeaponType | null;
+  weaponCooldown: number;
+  weaponCooldownMax: number;
+  shieldRemaining: number;
+  shieldDuration: number;
+  nitroSurgeRemaining: number;
+  lockedTargetName: string | null;
+  lockedTargetDistance: number | null;
+  incomingMissileWarning: boolean;
+  hitsLanded: number;
+  takedowns: number;
   tick: number;
 }
 
@@ -137,6 +150,7 @@ export interface RacerStanding {
   estimated: boolean;
   lap: number;
   wrecks: number;
+  takedowns: number;
   accentColor: string;
 }
 
@@ -151,6 +165,8 @@ export interface RaceSummary {
   bestLapMs: number;
   lapTimesMs: number[];
   wrecks: number;
+  hitsLanded: number;
+  takedowns: number;
   standings: RacerStanding[];
   isNewBestRace: boolean;
   isNewBestLap: boolean;

@@ -5,7 +5,7 @@ import { Canvas } from "@react-three/fiber";
 import { Environment, Lightformer } from "@react-three/drei";
 import { Physics } from "@react-three/rapier";
 import * as THREE from "three";
-import { PHYSICS_CONFIG } from "@rumble-rush/shared";
+import { PHYSICS_CONFIG, WEAPONS } from "@rumble-rush/shared";
 import { formatRaceTime } from "@rumble-rush/game-logic";
 import { inputManager } from "@/game/engine/InputManager";
 import { gyroController } from "@/game/engine/GyroController";
@@ -13,6 +13,7 @@ import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { NeonCanyonScene } from "@/game/tracks/NeonCanyonScene";
 import { TestVehicle } from "@/game/vehicles/TestVehicle";
 import { AiRacers } from "@/game/vehicles/AiRacers";
+import { CombatArena } from "@/game/combat/CombatArena";
 import { VehicleVfx } from "@/game/effects/VehicleVfx";
 import { ThirdPersonCamera } from "@/game/camera/ThirdPersonCamera";
 import { useGameStore } from "@/stores/useGameStore";
@@ -90,6 +91,7 @@ function SceneWorld() {
         <AiRacers />
       </Physics>
 
+      <CombatArena />
       <VehicleVfx />
       <ThirdPersonCamera />
     </>
@@ -136,6 +138,9 @@ export function GameCanvas() {
       onCycleCamera: () => useGameStore.getState().cycleCameraMode(),
       onToggleDebug: () => useGameStore.getState().togglePhysicsDebug(),
       onToggleMenu: () => useGameStore.getState().toggleMenu(),
+      onUseWeapon: () => {
+        simulationRuntime.usePlayerWeapon();
+      },
     });
     const detachInput = inputManager.attach(window);
     const unsubHud = simulationRuntime.subscribeHud((snapshot) => {
@@ -186,6 +191,57 @@ export function GameCanvas() {
             undefined,
             700,
           );
+          break;
+        case "PICKUP_COLLECTED":
+          if (event.isPlayer) {
+            const cfg = WEAPONS[event.weapon];
+            const tone =
+              event.weapon === "missile"
+                ? "rose"
+                : event.weapon === "mine"
+                  ? "amber"
+                  : event.weapon === "shield"
+                    ? "emerald"
+                    : "cyan";
+            flash(cfg.label.toUpperCase(), tone, "Tekan E / FIRE", 1050);
+          }
+          break;
+        case "WEAPON_USED":
+          if (event.isPlayer) {
+            if (event.weapon === "nitro") {
+              flash("NITRO SURGE!", "cyan", "3.0s Overdrive", 900);
+            } else if (event.weapon === "shield") {
+              flash("AEGIS SHIELD", "emerald", "Proteksi 5.0s", 900);
+            }
+          }
+          break;
+        case "WEAPON_HIT":
+          if (event.victimIsPlayer) {
+            if (event.blockedByShield) {
+              flash(
+                "SHIELD BLOCKED!",
+                "emerald",
+                `${event.weapon === "missile" ? "Misil" : "Ranjau"} ${event.attackerName}`,
+                1100,
+              );
+            } else {
+              store.setDamageFlashActive(true);
+              schedule(() => useGameStore.getState().setDamageFlashActive(false), 320);
+              flash(
+                event.weapon === "missile" ? "KENA MISIL!" : "KENA RANJAU!",
+                "rose",
+                `Dari ${event.attackerName}`,
+                1150,
+              );
+            }
+          } else if (event.attackerIsPlayer) {
+            flash(
+              event.blockedByShield ? "DITANGKIS!" : "TARGET HIT!",
+              event.blockedByShield ? "amber" : "cyan",
+              event.victimName,
+              1000,
+            );
+          }
           break;
         case "PLAYER_DAMAGED":
           store.setDamageFlashActive(true);

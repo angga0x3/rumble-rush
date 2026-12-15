@@ -371,8 +371,8 @@ export function buildTrackFromControlPoints(
     };
   });
 
-  // Six pickup zone pad locations (visual placeholders in Sprint 2, active combat in Sprint 4)
-  const pickupFractions = [0.16, 0.3, 0.48, 0.63, 0.77, 0.9];
+  // Six pickup zone pad locations (18 active combat power-up pads in Sprint 4 Race mode)
+  const pickupFractions = [0.095, 0.28, 0.46, 0.62, 0.77, 0.9];
   const pickupPads: TrackPickupPad[] = [];
   pickupFractions.forEach((frac, zoneIdx) => {
     const s = sampleAtDistance(finishOffsetDist + frac * totalLength);

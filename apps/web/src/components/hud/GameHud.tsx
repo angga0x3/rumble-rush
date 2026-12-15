@@ -1,12 +1,24 @@
 "use client";
 
-import { AlertTriangle, Bug, Camera, Eye, Menu, RotateCcw, SlidersHorizontal } from "lucide-react";
+import {
+  AlertTriangle,
+  Bug,
+  Camera,
+  Crosshair,
+  Eye,
+  Menu,
+  RotateCcw,
+  Shield,
+  SlidersHorizontal,
+  Zap,
+} from "lucide-react";
 import { formatOrdinal, formatRaceTime } from "@rumble-rush/game-logic";
 import { inputManager } from "@/game/engine/InputManager";
 import { useShowTouchControls } from "@/hooks/useShowTouchControls";
 import { useGameStore } from "@/stores/useGameStore";
 import { Minimap } from "./Minimap";
 import { TouchControls } from "./TouchControls";
+import { WeaponSlot } from "./WeaponSlot";
 
 const CAMERA_LABELS = {
   chase: "CHASE",
@@ -92,6 +104,18 @@ export function GameHud() {
 
   return (
     <>
+      {/* Subtle radial emerald edge vignette while Aegis Shield is active */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-[4] transition-opacity duration-200 ${
+          telemetry.shieldRemaining > 0 ? "opacity-100" : "opacity-0"
+        }`}
+        style={{
+          background:
+            "radial-gradient(circle at center, transparent 58%, rgba(16, 185, 129, 0.24) 100%)",
+        }}
+      />
+
       {/* Subtle radial speed-edge vignette while boosting */}
       <div
         aria-hidden="true"
@@ -119,63 +143,91 @@ export function GameHud() {
       <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
         {/* Top bar */}
         <div className="flex items-start justify-between gap-2 sm:gap-4">
-          <div className="flex items-start gap-3">
-            <div className="hidden sm:block">
-              <Minimap />
-            </div>
-            <div className="rounded-xl bg-[#0c141d]/78 px-2.5 py-2 backdrop-blur-md sm:px-3.5 sm:py-2.5">
-              <p className="whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-400 sm:tracking-[0.2em]">
-                Neon Canyon
-                <span className="hidden sm:inline">
-                  {isRace ? ` · Race · ${DIFFICULTY_LABELS[difficulty]}` : " · Time Trial"}
-                </span>
-              </p>
-              <div className="mt-1 flex items-baseline gap-2.5 font-mono text-xs tabular-nums text-slate-100 sm:gap-3.5 sm:text-sm">
-                {isRace && (
-                  <span className="inline-flex items-baseline border-r border-slate-700/80 pr-2.5 sm:pr-3">
-                    <span
-                      id="hud-position"
-                      className={`font-display text-xl leading-none font-bold italic sm:text-2xl ${positionColor}`}
-                    >
-                      {formatOrdinal(telemetry.racePosition)}
-                    </span>
-                    <span className="ml-0.5 text-[10px] text-slate-400 sm:text-[11px]">
-                      /{telemetry.totalRacers}
-                    </span>
-                  </span>
-                )}
-                <span className="whitespace-nowrap">
-                  <span className="text-[10px] text-slate-400 sm:text-[11px]">LAP </span>
-                  <span id="hud-lap" className="font-bold">
-                    {String(telemetry.lap).padStart(2, "0")}/
-                    {String(telemetry.totalLaps).padStart(2, "0")}
-                  </span>
-                </span>
-                <span className={isRace ? "hidden whitespace-nowrap sm:inline" : "whitespace-nowrap"}>
-                  <span className="text-[10px] text-slate-400 sm:text-[11px]">CP </span>
-                  <span id="hud-checkpoint" className="font-bold text-[#00e5ff]">
-                    {String(telemetry.checkpointIndex).padStart(2, "0")}/
-                    {String(telemetry.checkpointCount).padStart(2, "0")}
-                  </span>
-                </span>
+          <div className="flex flex-col items-start gap-2">
+            <div className="flex items-start gap-3">
+              <div className="hidden sm:block">
+                <Minimap />
               </div>
-              <div className="mt-1 flex items-baseline gap-2.5 font-mono text-xs tabular-nums sm:mt-1.5 sm:gap-3">
-                <span id="hud-timer" className="font-semibold text-white">
-                  {formatRaceTime(telemetry.raceTimeMs)}
-                </span>
-                {isRace && (
-                  <span className="text-[10px] text-[#00e5ff] sm:hidden">
-                    CP {String(telemetry.checkpointIndex).padStart(2, "0")}/
-                    {String(telemetry.checkpointCount).padStart(2, "0")}
+              <div className="rounded-xl bg-[#0c141d]/78 px-2.5 py-2 backdrop-blur-md sm:px-3.5 sm:py-2.5">
+                <p className="whitespace-nowrap font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-slate-400 sm:tracking-[0.2em]">
+                  Neon Canyon
+                  <span className="hidden sm:inline">
+                    {isRace ? ` · Race · ${DIFFICULTY_LABELS[difficulty]}` : " · Time Trial"}
+                  </span>
+                </p>
+                <div className="mt-1 flex items-baseline gap-2.5 font-mono text-xs tabular-nums text-slate-100 sm:gap-3.5 sm:text-sm">
+                  {isRace && (
+                    <span className="inline-flex items-baseline border-r border-slate-700/80 pr-2.5 sm:pr-3">
+                      <span
+                        id="hud-position"
+                        className={`font-display text-xl leading-none font-bold italic sm:text-2xl ${positionColor}`}
+                      >
+                        {formatOrdinal(telemetry.racePosition)}
+                      </span>
+                      <span className="ml-0.5 text-[10px] text-slate-400 sm:text-[11px]">
+                        /{telemetry.totalRacers}
+                      </span>
+                    </span>
+                  )}
+                  <span className="whitespace-nowrap">
+                    <span className="text-[10px] text-slate-400 sm:text-[11px]">LAP </span>
+                    <span id="hud-lap" className="font-bold">
+                      {String(telemetry.lap).padStart(2, "0")}/
+                      {String(telemetry.totalLaps).padStart(2, "0")}
+                    </span>
+                  </span>
+                  <span className={isRace ? "hidden whitespace-nowrap sm:inline" : "whitespace-nowrap"}>
+                    <span className="text-[10px] text-slate-400 sm:text-[11px]">CP </span>
+                    <span id="hud-checkpoint" className="font-bold text-[#00e5ff]">
+                      {String(telemetry.checkpointIndex).padStart(2, "0")}/
+                      {String(telemetry.checkpointCount).padStart(2, "0")}
+                    </span>
+                  </span>
+                </div>
+                <div className="mt-1 flex items-baseline gap-2.5 font-mono text-xs tabular-nums sm:mt-1.5 sm:gap-3">
+                  <span id="hud-timer" className="font-semibold text-white">
+                    {formatRaceTime(telemetry.raceTimeMs)}
+                  </span>
+                  {isRace && (
+                    <span className="text-[10px] text-[#00e5ff] sm:hidden">
+                      CP {String(telemetry.checkpointIndex).padStart(2, "0")}/
+                      {String(telemetry.checkpointCount).padStart(2, "0")}
+                    </span>
+                  )}
+                  {telemetry.bestLapMs !== null && (
+                    <span className="hidden text-[11px] text-emerald-300 sm:inline">
+                      BEST {formatRaceTime(telemetry.bestLapMs)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {showTouch && isRace && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {telemetry.weapon === "missile" && telemetry.lockedTargetName && (
+                  <span
+                    id="hud-lock-target-mobile"
+                    className="inline-flex items-center gap-1 rounded-lg bg-rose-950/90 px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-rose-200 ring-1 ring-rose-500/75"
+                  >
+                    <Crosshair className="h-3 w-3 text-rose-400" />
+                    {telemetry.lockedTargetName} {telemetry.lockedTargetDistance}M
                   </span>
                 )}
-                {telemetry.bestLapMs !== null && (
-                  <span className="hidden text-[11px] text-emerald-300 sm:inline">
-                    BEST {formatRaceTime(telemetry.bestLapMs)}
+                {telemetry.shieldRemaining > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-950/85 px-2 py-1 font-mono text-[10px] font-bold uppercase text-emerald-300 ring-1 ring-emerald-400/60 tabular-nums">
+                    <Shield className="h-3 w-3" />
+                    {telemetry.shieldRemaining.toFixed(1)}S
+                  </span>
+                )}
+                {telemetry.nitroSurgeRemaining > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-950/85 px-2 py-1 font-mono text-[10px] font-bold uppercase text-[#00e5ff] ring-1 ring-[#00e5ff]/60 tabular-nums">
+                    <Zap className="h-3 w-3" />
+                    {telemetry.nitroSurgeRemaining.toFixed(1)}S
                   </span>
                 )}
               </div>
-            </div>
+            )}
           </div>
 
           <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
@@ -250,7 +302,7 @@ export function GameHud() {
           </div>
         </div>
 
-        {/* Center non-blocking banners: Countdown / Split Flash / Wrong Way */}
+        {/* Center non-blocking banners: Countdown / Incoming Missile / Split Flash / Wrong Way */}
         <div className="pointer-events-none flex flex-col items-center justify-center gap-2 text-center">
           {countdownBanner && (
             <div
@@ -260,6 +312,16 @@ export function GameHud() {
               }`}
             >
               {countdownBanner}
+            </div>
+          )}
+
+          {!countdownBanner && telemetry.incomingMissileWarning && (
+            <div
+              id="hud-incoming-missile"
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600/95 px-4 py-1.5 font-display text-lg font-bold italic uppercase tracking-wider text-white shadow-lg ring-1 ring-rose-300/70"
+            >
+              <Crosshair className="h-5 w-5" />
+              Misil Mendekat!
             </div>
           )}
 
@@ -304,7 +366,7 @@ export function GameHud() {
         </div>
 
         {/* Bottom bar */}
-        <div className="flex items-end justify-between">
+        <div className="flex items-end justify-between gap-4">
           {!showTouch && (
             <div className="hidden items-center gap-4 rounded-xl bg-[#0c141d]/65 px-4 py-2 font-mono text-[11px] text-slate-300 backdrop-blur-md lg:flex">
               <span>
@@ -314,8 +376,13 @@ export function GameHud() {
                 <kbd className="font-semibold text-white">SHIFT</kbd> Nitro
               </span>
               <span>
-                <kbd className="font-semibold text-white">SPACE</kbd> Drift Turbo
+                <kbd className="font-semibold text-white">SPACE</kbd> Drift
               </span>
+              {isRace && (
+                <span>
+                  <kbd className="font-semibold text-[#ffae00]">E</kbd> Senjata
+                </span>
+              )}
               <span>
                 <kbd className="font-semibold text-white">B</kbd> Spion
               </span>
@@ -323,96 +390,99 @@ export function GameHud() {
                 <kbd className="font-semibold text-white">C</kbd> Kamera
               </span>
               <span>
-                <kbd className="font-semibold text-white">R</kbd> Reset CP
+                <kbd className="font-semibold text-white">R</kbd> Reset
               </span>
             </div>
           )}
 
-          <div
-            className={`rounded-xl bg-[#0c141d]/80 backdrop-blur-md ${
-              showTouch
-                ? "fixed top-16 right-4 w-40 px-3 py-2 sm:top-[68px] sm:right-6 sm:w-44"
-                : "ml-auto w-60 px-4 py-3"
-            }`}
-          >
-            <div className="flex items-end justify-between">
-              <div className="flex items-baseline gap-1.5">
-                <span
-                  id="hud-speed"
-                  className={`font-display leading-none font-bold italic tabular-nums tracking-tight text-white ${
-                    showTouch ? "text-3xl" : "text-6xl"
-                  }`}
-                >
-                  {telemetry.speedKmh}
-                </span>
-                <span className="font-mono text-[9px] font-semibold tracking-[0.18em] text-slate-400 lg:text-[10px]">
-                  KM/H
-                </span>
-              </div>
-              <div className="flex flex-col items-end">
-                {statusTag && (
+          <div className={showTouch ? "" : "ml-auto flex items-end gap-3"}>
+            {!showTouch && <WeaponSlot />}
+            <div
+              className={`rounded-xl bg-[#0c141d]/80 backdrop-blur-md ${
+                showTouch
+                  ? "fixed top-16 right-4 w-40 px-3 py-2 sm:top-[68px] sm:right-6 sm:w-44"
+                  : "w-60 px-4 py-3"
+              }`}
+            >
+              <div className="flex items-end justify-between">
+                <div className="flex items-baseline gap-1.5">
                   <span
-                    className={`font-mono text-[9px] font-bold tracking-[0.18em] lg:text-[10px] ${statusTag.cls}`}
+                    id="hud-speed"
+                    className={`font-display leading-none font-bold italic tabular-nums tracking-tight text-white ${
+                      showTouch ? "text-3xl" : "text-6xl"
+                    }`}
                   >
-                    {statusTag.text}
+                    {telemetry.speedKmh}
                   </span>
-                )}
-                <span
-                  id="hud-gear"
-                  className="font-display text-xl leading-none font-bold italic text-[#ff9f1c] lg:text-2xl"
-                >
-                  {telemetry.gear}
-                </span>
+                  <span className="font-mono text-[9px] font-semibold tracking-[0.18em] text-slate-400 lg:text-[10px]">
+                    KM/H
+                  </span>
+                </div>
+                <div className="flex flex-col items-end">
+                  {statusTag && (
+                    <span
+                      className={`font-mono text-[9px] font-bold tracking-[0.18em] lg:text-[10px] ${statusTag.cls}`}
+                    >
+                      {statusTag.text}
+                    </span>
+                  )}
+                  <span
+                    id="hud-gear"
+                    className="font-display text-xl leading-none font-bold italic text-[#ff9f1c] lg:text-2xl"
+                  >
+                    {telemetry.gear}
+                  </span>
+                </div>
               </div>
-            </div>
 
-            {/* Vehicle durability (HP) gauge in Race mode */}
-            {isRace && (
+              {/* Vehicle durability (HP) gauge in Race mode */}
+              {isRace && (
+                <div className="mt-2 lg:mt-2.5">
+                  <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-slate-400 lg:text-[10px]">
+                    <span>HP</span>
+                    <span id="hud-hp" className="tabular-nums text-slate-200">
+                      {currentHp}/{maxHp}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90 lg:h-2">
+                    <div
+                      className={`h-full transition-[width,background-color] duration-150 ${hpBarColor}`}
+                      style={{ width: `${hpPercent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Nitro boost gauge */}
               <div className="mt-2 lg:mt-2.5">
                 <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-slate-400 lg:text-[10px]">
-                  <span>HP</span>
-                  <span id="hud-hp" className="tabular-nums text-slate-200">
-                    {currentHp}/{maxHp}
+                  <span>NITRO</span>
+                  <span id="hud-boost" className="tabular-nums text-slate-200">
+                    {telemetry.boost}%
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90 lg:h-2">
                   <div
-                    className={`h-full transition-[width,background-color] duration-150 ${hpBarColor}`}
-                    style={{ width: `${hpPercent}%` }}
+                    className={`h-full transition-[width] duration-75 ${
+                      telemetry.isBoosting ? "bg-[#00e5ff]" : "bg-[#ff8c1a]"
+                    }`}
+                    style={{ width: `${telemetry.boost}%` }}
                   />
                 </div>
               </div>
-            )}
 
-            {/* Nitro boost gauge */}
-            <div className="mt-2 lg:mt-2.5">
-              <div className="mb-1 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-slate-400 lg:text-[10px]">
-                <span>NITRO</span>
-                <span id="hud-boost" className="tabular-nums text-slate-200">
-                  {telemetry.boost}%
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90 lg:h-2">
-                <div
-                  className={`h-full transition-[width] duration-75 ${
-                    telemetry.isBoosting ? "bg-[#00e5ff]" : "bg-[#ff8c1a]"
-                  }`}
-                  style={{ width: `${telemetry.boost}%` }}
-                />
-              </div>
+              {/* Contextual 2-tier drift mini-turbo charge gauge */}
+              {driftPercent > 2 && (
+                <div className="mt-1.5 lg:mt-2">
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800/90">
+                    <div
+                      className={`h-full transition-[width] duration-75 ${driftBarColor}`}
+                      style={{ width: `${driftPercent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-
-            {/* Contextual 2-tier drift mini-turbo charge gauge */}
-            {driftPercent > 2 && (
-              <div className="mt-1.5 lg:mt-2">
-                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800/90">
-                  <div
-                    className={`h-full transition-[width] duration-75 ${driftBarColor}`}
-                    style={{ width: `${driftPercent}%` }}
-                  />
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>

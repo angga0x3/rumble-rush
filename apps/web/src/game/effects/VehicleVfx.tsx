@@ -24,7 +24,7 @@ interface Particle {
   b: number;
 }
 
-const MAX_PARTICLES = 280;
+const MAX_PARTICLES = 380;
 const MAX_SKIDS = 180;
 
 const dummy = new THREE.Object3D();
@@ -247,6 +247,92 @@ export function VehicleVfx() {
             col,
           );
         }
+      } else if (event.type === "PICKUP_COLLECTED") {
+        const [ex, ey, ez] = event.position;
+        for (let i = 0; i < 14; i++) {
+          const ang = (i / 14) * Math.PI * 2;
+          const spd = 4 + vfxPool.rand() * 7;
+          vfxPool.spawn(
+            ex,
+            ey + 1.1,
+            ez,
+            Math.cos(ang) * spd,
+            4 + vfxPool.rand() * 6,
+            Math.sin(ang) * spd,
+            0.36 + vfxPool.rand() * 0.18,
+            0.2,
+            0.02,
+            -6,
+            i % 2 === 0 ? "#00e5ff" : "#ffbe0b",
+          );
+        }
+      } else if (event.type === "WEAPON_USED" && event.weapon === "nitro") {
+        const [ex, ey, ez] = event.position;
+        const backX = Math.sin(event.yaw);
+        const backZ = Math.cos(event.yaw);
+        for (let i = 0; i < 18; i++) {
+          vfxPool.spawn(
+            ex + backX * 2.4 + (vfxPool.rand() - 0.5) * 1.2,
+            ey + 0.5 + (vfxPool.rand() - 0.5) * 0.3,
+            ez + backZ * 2.4 + (vfxPool.rand() - 0.5) * 1.2,
+            backX * (16 + vfxPool.rand() * 18) + (vfxPool.rand() - 0.5) * 5,
+            0.5 + vfxPool.rand() * 3.5,
+            backZ * (16 + vfxPool.rand() * 18) + (vfxPool.rand() - 0.5) * 5,
+            0.3 + vfxPool.rand() * 0.18,
+            0.26,
+            0.03,
+            -3,
+            i % 3 === 0 ? "#ffffff" : "#00e5ff",
+          );
+        }
+      } else if (event.type === "WEAPON_HIT") {
+        const [ex, ey, ez] = event.position;
+        if (event.blockedByShield) {
+          for (let i = 0; i < 20; i++) {
+            const ang = vfxPool.rand() * Math.PI * 2;
+            const spd = 6 + vfxPool.rand() * 14;
+            vfxPool.spawn(
+              ex + Math.cos(ang) * 0.8,
+              ey + 0.7 + vfxPool.rand() * 0.6,
+              ez + Math.sin(ang) * 0.8,
+              Math.cos(ang) * spd,
+              3 + vfxPool.rand() * 8,
+              Math.sin(ang) * spd,
+              0.3 + vfxPool.rand() * 0.2,
+              0.22,
+              0.02,
+              -10,
+              i % 2 === 0 ? "#34d399" : "#a7f3d0",
+            );
+          }
+        } else {
+          for (let i = 0; i < 26; i++) {
+            const ang = vfxPool.rand() * Math.PI * 2;
+            const spd = 5 + vfxPool.rand() * 18;
+            const isFire = i < 16;
+            vfxPool.spawn(
+              ex + (vfxPool.rand() - 0.5) * 1.0,
+              ey + 0.45 + vfxPool.rand() * 0.5,
+              ez + (vfxPool.rand() - 0.5) * 1.0,
+              Math.cos(ang) * spd,
+              (isFire ? 4.5 : 2) + vfxPool.rand() * (isFire ? 11 : 6),
+              Math.sin(ang) * spd,
+              isFire ? 0.34 + vfxPool.rand() * 0.24 : 0.6 + vfxPool.rand() * 0.32,
+              isFire ? 0.38 : 0.48,
+              isFire ? 0.06 : 1.35,
+              isFire ? -16 : 1.2,
+              isFire
+                ? event.weapon === "mine"
+                  ? vfxPool.rand() > 0.4
+                    ? "#facc15"
+                    : "#ef4444"
+                  : vfxPool.rand() > 0.4
+                    ? "#ff6b1a"
+                    : "#fde047"
+                : "#262930",
+            );
+          }
+        }
       }
     });
   }, []);
@@ -394,6 +480,26 @@ export function VehicleVfx() {
             ai.wreckTimer > 0 || aiHp < 0.25 ? "#262930" : "#9ca3af",
           );
         }
+      }
+
+      // Exhaust smoke and ember trails for active homing missiles
+      for (const m of simulationRuntime.missiles) {
+        if (!m.active) continue;
+        const mBackX = Math.sin(m.yaw);
+        const mBackZ = Math.cos(m.yaw);
+        vfxPool.spawn(
+          m.x + mBackX * 1.15 + (vfxPool.rand() - 0.5) * 0.14,
+          1.05 + (vfxPool.rand() - 0.5) * 0.14,
+          m.z + mBackZ * 1.15 + (vfxPool.rand() - 0.5) * 0.14,
+          mBackX * 5 + (vfxPool.rand() - 0.5) * 1.6,
+          (vfxPool.rand() - 0.5) * 1.4,
+          mBackZ * 5 + (vfxPool.rand() - 0.5) * 1.6,
+          0.26 + vfxPool.rand() * 0.12,
+          0.2,
+          0.62,
+          0.3,
+          vfxPool.rand() > 0.35 ? "#e2e8f0" : "#ff8c1a",
+        );
       }
     }
 

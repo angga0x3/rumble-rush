@@ -5,3 +5,4 @@ export * from "./race/standings";
 export * from "./track/neonCanyonTrack";
 export * from "./vehicle/mobileControls";
 export * from "./vehicle/vehicleController";
+export * from "./weapons/combat";

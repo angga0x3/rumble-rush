@@ -6,6 +6,7 @@ export interface InputActionHandlers {
   onCycleCamera?: () => void;
   onToggleDebug?: () => void;
   onToggleMenu?: () => void;
+  onUseWeapon?: () => void;
 }
 
 type TouchChannel =
@@ -216,6 +217,9 @@ export class InputManager {
         }
         if (event.code === "KeyC") this.handlers.onCycleCamera?.();
         if (event.code === "KeyP") this.handlers.onToggleDebug?.();
+        if (event.code === "KeyE" || event.code === "KeyF" || event.code === "Enter") {
+          this.handlers.onUseWeapon?.();
+        }
       }
     }
 

@@ -37,3 +37,13 @@ export const SPRINT_3_CHECKLIST: readonly SprintChecklistItem[] = [
   { id: "damage-vfx", label: "Asap mesin rusak, percikan tabrakan & ledakan", completed: true },
   { id: "standings", label: "Klasemen akhir P1–P8, minimap 8 mobil & podium", completed: true },
 ] as const;
+
+export const SPRINT_4_CHECKLIST: readonly SprintChecklistItem[] = [
+  { id: "pickups", label: "6 pickup zone (18 pad) aktif dengan respawn 7 detik", completed: true },
+  { id: "missile", label: "Homing Missile dengan lock-on otomatis target di depan", completed: true },
+  { id: "mine", label: "Pulse Mine di lintasan dengan arming delay & radius ledak", completed: true },
+  { id: "nitro", label: "Nitro Surge 3 detik + isi penuh cadangan boost", completed: true },
+  { id: "shield", label: "Aegis Shield 5 detik pelindung tabrakan, misil & ranjau", completed: true },
+  { id: "ai-combat", label: "7 lawan AI mengambil pickup & memakai senjata taktis", completed: true },
+  { id: "combat-vfx-hud", label: "VFX proyektil/ledakan/perisai, slot senjata & tombol FIRE", completed: true },
+] as const;

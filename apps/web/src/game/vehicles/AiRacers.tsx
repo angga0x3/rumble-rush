@@ -13,6 +13,7 @@ import { AI_ROSTER, type AiRacerProfile } from "@rumble-rush/shared";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { useGameStore } from "@/stores/useGameStore";
 import { VehicleChassis } from "./VehicleChassis";
+import { ShieldDome } from "@/game/combat/ShieldDome";
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const scratchQuat = new THREE.Quaternion();
@@ -164,6 +165,15 @@ function AiRacerMesh({ profile, index }: AiRacerMeshProps) {
           liveryOverride={profile.livery}
           flameLeftRef={flameLeftRef}
           flameRightRef={flameRightRef}
+        />
+        <ShieldDome
+          getState={() => {
+            const ai = simulationRuntime.opponents[index];
+            return ai
+              ? { remaining: ai.shieldTimer, flash: ai.shieldFlashTimer }
+              : { remaining: 0, flash: 0 };
+          }}
+          scale={isHeavy ? [2.0, 1.48, 3.25] : [1.85, 1.35, 3.1]}
         />
       </group>
 

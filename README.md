@@ -29,6 +29,15 @@
 - [x] **Damage VFX & Feedback**: percikan tabrakan, ledakan saat hancur, asap/bara kap mesin saat HP rendah, *vignette* merah, serta notifikasi `TAKEDOWN!`
 - [x] **Klasemen P1–P8 & Minimap**: layar hasil dengan aksen podium & tabel klasemen lengkap 8 mobil (termasuk estimasi waktu `~` untuk AI yang belum finis) serta 7 titik lawan di *minimap*
 
+### Sprint 4 — Combat System (7/7)
+- [x] **Pickup Zones Aktif**: 6 zona (18 pad) kristal berputar di Neon Canyon dengan *respawn* 7 detik dan peluang senjata berbobot posisi (*rubber-band*)
+- [x] **Homing Missile**: *lock-on* otomatis target di depan (retikel 3D + indikator `LOCK` HUD), jangkauan 100 m, *damage* 30, *cooldown* 2,5 dtk
+- [x] **Pulse Mine**: diletakkan di belakang kendaraan dengan *arming delay* 0,45 dtk, durasi 15 dtk, cincin bahaya berdenyut, *damage* 40
+- [x] **Nitro Surge**: *overdrive* 3 detik + isi penuh cadangan *boost* ke 100%, *cooldown* 8 dtk
+- [x] **Aegis Shield**: kubah energi 5 detik pelindung tabrakan, misil, dan ranjau, *cooldown* 10 dtk
+- [x] **AI Combat Taktis**: 7 lawan AI mengambil *pickup* dan menggunakan senjata sesuai situasi & tingkat kesulitan (`Easy / Medium / Hard`)
+- [x] **VFX & HUD Combat**: jejak asap misil, ledakan, serpihan *shield block*, peringatan `MISIL MENDEKAT!`, slot senjata desktop (`E`/`F`), tombol sentuh `FIRE`, serta statistik `K.O.` & `Hit` di layar hasil
+
 ## Menjalankan Proyek
 
 ```bash
@@ -46,6 +55,7 @@ pnpm build        # Production build
 | --- | --- | --- |
 | Gas / Rem-Mundur | `W` / `S` atau `↑` / `↓` | Tombol `GAS` (atau `AUTO` jika *Auto-Gas* aktif) / `REM` |
 | Belok Kiri / Kanan | `A` / `D` atau `←` / `→` | Pilih di Pengaturan: **Tombol** / **Joystick Analog** / **Gyroscope** |
+| Gunakan Senjata / Power-Up | `E` / `F` / `Enter` atau klik slot | Tombol `FIRE` (di atas `DRIFT`/`NOS`) |
 | Nitro Boost | `Shift` | Tombol `NOS` |
 | Drift (isi Mini-Turbo) | `Space` | Tombol `DRIFT` |
 | Spion Belakang | `B` atau `Q` | Tombol ikon mata |

@@ -16,6 +16,7 @@ import { inputManager } from "@/game/engine/InputManager";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { useGameStore } from "@/stores/useGameStore";
 import { VehicleChassis } from "./VehicleChassis";
+import { ShieldDome } from "@/game/combat/ShieldDome";
 
 const WHEEL_POSITIONS: ReadonlyArray<{
   id: string;
@@ -284,6 +285,13 @@ export function TestVehicle() {
           flameRightRef={flameRightRef}
           brakeMatRef={brakeMatRef}
           emissiveTrimRef={emissiveTrimRef}
+        />
+        <ShieldDome
+          getState={() => ({
+            remaining: simulationRuntime.vehicle.shieldTimer,
+            flash: simulationRuntime.vehicle.shieldFlashTimer,
+          })}
+          scale={isHeavy ? [2.0, 1.48, 3.25] : [1.85, 1.35, 3.1]}
         />
       </group>
 

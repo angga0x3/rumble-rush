@@ -65,7 +65,7 @@ export function TitleOverlay() {
     <main className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#091520]/88 via-[#091520]/40 to-transparent p-5 sm:p-8 lg:px-12 lg:py-9">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-mono text-[11px] font-medium uppercase tracking-[0.24em] text-amber-200/90 sm:text-xs">
-          Sprint 3 · Gameplay Systems
+          Sprint 4 · Combat System
         </p>
         {hasRecord && (
           <div className="inline-flex items-center gap-2 rounded-lg bg-[#0c141d]/75 px-3 py-1.5 font-mono text-xs text-emerald-300 backdrop-blur-md">
@@ -89,9 +89,9 @@ export function TitleOverlay() {
           Rumble Rush
         </h1>
         <p className="mt-2.5 text-sm leading-snug text-slate-200/90 sm:text-[15px]">
-          Hadapi <span className="font-semibold text-white">7 lawan AI</span> dengan tabrakan &amp;
-          kerusakan, atau kejar rekor time trial 3 lap di{" "}
-          <span className="font-semibold text-white">Neon Canyon</span>.
+          Hadapi <span className="font-semibold text-white">7 lawan AI</span> dengan{" "}
+          <span className="font-semibold text-white">Missile, Mine, Nitro &amp; Shield</span>, atau
+          kejar rekor time trial 3 lap di <span className="font-semibold text-white">Neon Canyon</span>.
         </p>
 
         {/* Mode & AI difficulty controls */}
@@ -227,10 +227,10 @@ export function TitleOverlay() {
       </section>
 
       <footer className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-300/85 sm:text-[11px]">
-        <span>{soloMode === "race" ? "8 Mobil · 7 AI" : "Time Trial · Solo"}</span>
+        <span>{soloMode === "race" ? "8 Mobil · Combat" : "Time Trial · Solo"}</span>
         <span>{activeVehicle.name}</span>
         <span>Neon Canyon · {trackLengthKm} km</span>
-        <span>3 Laps · 4 Boost Pads</span>
+        <span>{soloMode === "race" ? "3 Laps · 6 Pickup Zones" : "3 Laps · 4 Boost Pads"}</span>
       </footer>
     </main>
   );

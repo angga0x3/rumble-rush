@@ -69,7 +69,7 @@ export function ResultsOverlay() {
               <span className="text-slate-100">{formatRaceTime(summary.totalTimeMs)}</span> ·{" "}
               {vehicle.name} · Best{" "}
               <span className="text-emerald-300">{formatRaceTime(summary.bestLapMs)}</span> ·{" "}
-              {summary.wrecks} Wreck
+              {summary.takedowns} K.O. · {summary.hitsLanded} Hit · {summary.wrecks} Wreck
             </p>
 
             <ol className="mt-4 space-y-1.5" aria-label="Klasemen akhir balapan">
@@ -113,6 +113,11 @@ export function ResultsOverlay() {
                       <span className="hidden text-[10px] text-slate-400 sm:inline">
                         {rowVehicle}
                       </span>
+                      {row.takedowns > 0 && (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                          {row.takedowns} K.O.
+                        </span>
+                      )}
                     </div>
                     <span className={row.estimated ? "text-slate-400" : "font-semibold"}>
                       {timeLabel}
