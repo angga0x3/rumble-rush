@@ -59,26 +59,34 @@ function SceneWorld() {
       <Environment resolution={64} frames={1}>
         <Lightformer
           form="rect"
-          intensity={1.7}
-          color="#ffd199"
-          position={[0, 8, -20]}
-          scale={[40, 12, 1]}
+          intensity={2.1}
+          color="#ffd4a0"
+          position={[0, 7, -24]}
+          scale={[48, 14, 1]}
           target={[0, 0, 0]}
         />
         <Lightformer
           form="ring"
-          intensity={0.95}
-          color="#5ec2d9"
-          position={[0, 15, 0]}
+          intensity={1.2}
+          color="#6ad0e6"
+          position={[0, 16, 0]}
           rotation={[Math.PI / 2, 0, 0]}
-          scale={25}
+          scale={28}
         />
         <Lightformer
           form="rect"
-          intensity={0.75}
-          color="#a8d8ea"
-          position={[0, 4, 24]}
-          scale={[24, 8, 1]}
+          intensity={0.95}
+          color="#bce4f2"
+          position={[18, 6, 20]}
+          scale={[26, 8, 1]}
+          target={[0, 0, 0]}
+        />
+        <Lightformer
+          form="rect"
+          intensity={0.85}
+          color="#ffaa6b"
+          position={[-20, 4, -8]}
+          scale={[24, 6, 1]}
           target={[0, 0, 0]}
         />
       </Environment>

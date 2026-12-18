@@ -8,22 +8,32 @@ import {
   type IntersectionEnterPayload,
 } from "@react-three/rapier";
 import * as THREE from "three";
-import {
-  distanceToTrackCenterline,
-  type GeneratedTrack,
-  type TrackSample,
-} from "@rumble-rush/game-logic";
+import { distanceToTrackCenterline, type GeneratedTrack } from "@rumble-rush/game-logic";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { useGameStore } from "@/stores/useGameStore";
 import {
-  createAsphaltTexture,
+  createAsphaltTextures,
+  createBarrierTexture,
   createBoostPadTexture,
   createCheckerTexture,
+  createCurbTexture,
   createDesertSandTexture,
   createGantryBannerTexture,
   createRampChevronTexture,
+  createSandstoneTextures,
   createTurnChevronTexture,
 } from "./proceduralTextures";
+import {
+  buildClosedProfileRibbon,
+  buildCurvedRampGeometry,
+  buildDesertDuneGeometry,
+  buildNaturalArchGeometry,
+  buildSmoothBoulderGeometry,
+  buildSmoothMesaGeometry,
+  buildSmoothVisualSamples,
+  buildTracksideArchGeometries,
+  type ProfilePoint,
+} from "./trackGeometry";
 
 function createSeededRandom(seed: number): () => number {
   let s = seed >>> 0;
@@ -35,124 +45,14 @@ function createSeededRandom(seed: number): () => number {
   };
 }
 
-interface RibbonOptions {
-  samples: readonly TrackSample[];
-  totalLength: number;
-  offsetStart: number;
-  offsetEnd: number;
-  yStart: number;
-  yEnd: number;
-  vTileMeters: number;
-  alternatingColors?: [THREE.Color, THREE.Color];
-}
-
-function buildClosedRibbon(opts: RibbonOptions): THREE.BufferGeometry {
-  const {
-    samples,
-    totalLength,
-    offsetStart,
-    offsetEnd,
-    yStart,
-    yEnd,
-    vTileMeters,
-    alternatingColors,
-  } = opts;
-  const n = samples.length;
-  const positions = new Float32Array((n + 1) * 2 * 3);
-  const uvs = new Float32Array((n + 1) * 2 * 2);
-  const colors = alternatingColors ? new Float32Array((n + 1) * 2 * 3) : null;
-  const indices: number[] = [];
-
-  for (let i = 0; i <= n; i++) {
-    const s = samples[i % n]!;
-    const dist = i === n ? totalLength : s.distance;
-    const v = dist / vTileMeters;
-
-    const lx = s.position[0] + s.right[0] * offsetStart;
-    const lz = s.position[2] + s.right[1] * offsetStart;
-    const rx = s.position[0] + s.right[0] * offsetEnd;
-    const rz = s.position[2] + s.right[1] * offsetEnd;
-
-    const base = i * 6;
-    positions[base] = lx;
-    positions[base + 1] = yStart;
-    positions[base + 2] = lz;
-    positions[base + 3] = rx;
-    positions[base + 4] = yEnd;
-    positions[base + 5] = rz;
-
-    const uvBase = i * 4;
-    uvs[uvBase] = 0;
-    uvs[uvBase + 1] = v;
-    uvs[uvBase + 2] = 1;
-    uvs[uvBase + 3] = v;
-
-    if (colors && alternatingColors) {
-      const col = alternatingColors[i % 2]!;
-      colors[base] = col.r;
-      colors[base + 1] = col.g;
-      colors[base + 2] = col.b;
-      colors[base + 3] = col.r;
-      colors[base + 4] = col.g;
-      colors[base + 5] = col.b;
-    }
-
-    if (i < n) {
-      const a = i * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      indices.push(a, b, c, b, d, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  if (colors) {
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  }
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-function buildRampWedgeGeometry(width: number, length: number, height: number): THREE.BufferGeometry {
-  const hw = width / 2;
-  const hl = length / 2;
-  const verts = new Float32Array([
-    -hw, 0, hl, hw, 0, hl, hw, height, -hl, -hw, 0, hl, hw, height, -hl, -hw, height, -hl,
-    -hw, height, -hl, hw, height, -hl, hw, 0, -hl, -hw, height, -hl, hw, 0, -hl, -hw, 0, -hl,
-    -hw, 0, hl, -hw, height, -hl, -hw, 0, -hl,
-    hw, 0, hl, hw, 0, -hl, hw, height, -hl,
-  ]);
-  const uvs = new Float32Array([
-    0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1,
-    0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0,
-    0, 0, 1, 1, 1, 0,
-    0, 0, 1, 0, 1, 1,
-  ]);
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(verts, 3));
-  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
 interface MesaSpec {
-  id: string;
   x: number;
   z: number;
-  radiusBottom: number;
-  radiusTop: number;
+  radius: number;
   height: number;
-  sides: number;
   rotY: number;
-  color: string;
-  hasCap: boolean;
+  variant: 0 | 1 | 2;
+  tint: string;
 }
 
 interface BarrierSegment {
@@ -169,85 +69,84 @@ interface BoulderSpec {
   sx: number;
   sy: number;
   sz: number;
+  rotX: number;
   rotY: number;
+  rotZ: number;
+  tint: string;
 }
 
 function generateCanyonEnvironment(track: GeneratedTrack) {
   const rand = createSeededRandom(20261215);
-  const palette = ["#b64c33", "#9b3a27", "#cc623c", "#7e3024", "#d97a4a", "#a8442c"];
+  const tints = ["#f8d5c2", "#e8b39a", "#ffdcc4", "#d99d84", "#f0c2a8"];
   const halfRoad = track.roadWidth * 0.5;
 
   const mesas: MesaSpec[] = [];
   let attempts = 0;
-  while (mesas.length < 76 && attempts < 1400) {
+  while (mesas.length < 40 && attempts < 1200) {
     attempts++;
     const x = -190 + rand() * 680;
     const z = -430 + rand() * 880;
-    const radiusBottom = 14 + rand() * 30;
+    const radius = 16 + rand() * 30;
     const clearance = distanceToTrackCenterline(track, x, z);
-    if (clearance < halfRoad + radiusBottom + 24) continue;
+    if (clearance < halfRoad + radius + 24) continue;
 
     let overlaps = false;
     for (const m of mesas) {
-      if (Math.hypot(m.x - x, m.z - z) < (m.radiusBottom + radiusBottom) * 0.72) {
+      if (Math.hypot(m.x - x, m.z - z) < (m.radius + radius) * 0.74) {
         overlaps = true;
         break;
       }
     }
     if (overlaps) continue;
 
-    const height = 14 + rand() * 34;
     mesas.push({
-      id: `mesa-${mesas.length}`,
       x,
       z,
-      radiusBottom,
-      radiusTop: radiusBottom * (0.48 + rand() * 0.34),
-      height,
-      sides: 6 + Math.floor(rand() * 3),
+      radius,
+      height: 16 + rand() * 36,
       rotY: rand() * Math.PI * 2,
-      color: palette[Math.floor(rand() * palette.length)]!,
-      hasCap: rand() > 0.35,
+      variant: (mesas.length % 3) as 0 | 1 | 2,
+      tint: tints[Math.floor(rand() * tints.length)]!,
     });
   }
 
-  const rimMesas: MesaSpec[] = [];
-  const rimCount = 34;
+  // Distant monumental canyon rim ring
+  const rimCount = 20;
   for (let i = 0; i < rimCount; i++) {
-    const angle = (i / rimCount) * Math.PI * 2 + (rand() - 0.5) * 0.1;
+    const angle = (i / rimCount) * Math.PI * 2 + (rand() - 0.5) * 0.12;
     const dist = 540 + rand() * 140;
-    const radiusBottom = 70 + rand() * 65;
-    rimMesas.push({
-      id: `rim-${i}`,
+    const radius = 82 + rand() * 68;
+    mesas.push({
       x: 120 + Math.cos(angle) * dist,
       z: 10 + Math.sin(angle) * dist,
-      radiusBottom,
-      radiusTop: radiusBottom * (0.62 + rand() * 0.22),
-      height: 65 + rand() * 75,
-      sides: 7,
-      rotY: rand() * Math.PI,
-      color: palette[i % 3]!,
-      hasCap: false,
+      radius,
+      height: 68 + rand() * 76,
+      rotY: rand() * Math.PI * 2,
+      variant: (i % 3) as 0 | 1 | 2,
+      tint: tints[i % 3]!,
     });
   }
 
   const boulders: BoulderSpec[] = [];
   attempts = 0;
-  while (boulders.length < 130 && attempts < 1800) {
+  while (boulders.length < 60 && attempts < 1400) {
     attempts++;
     const x = -140 + rand() * 580;
     const z = -340 + rand() * 720;
-    const scale = 1.1 + rand() * 3.2;
+    const scale = 1.2 + rand() * 3.1;
     const clearance = distanceToTrackCenterline(track, x, z);
-    if (clearance < halfRoad + scale + 7) continue;
+    if (clearance < halfRoad + scale + 7.5) continue;
     boulders.push({
       x,
-      y: scale * 0.32,
+      y: scale * 0.25,
       z,
       sx: scale * (0.9 + rand() * 0.6),
-      sy: scale * (0.55 + rand() * 0.5),
+      sy: scale * (0.55 + rand() * 0.45),
       sz: scale * (0.85 + rand() * 0.6),
+      rotX: (rand() - 0.5) * 0.35,
       rotY: rand() * Math.PI * 2,
+      rotZ: (rand() - 0.5) * 0.35,
+      tint: tints[Math.floor(rand() * tints.length)]!,
     });
   }
 
@@ -276,9 +175,12 @@ function generateCanyonEnvironment(track: GeneratedTrack) {
     }
   }
 
-  return { mesas, rimMesas, boulders, barriers };
+  return { mesas, boulders, barriers };
 }
 
+/**
+ * Smooth atmospheric sunset sky dome with soft procedural desert clouds and solar corona.
+ */
 function DesertDuskSky() {
   const skyMaterial = useMemo(
     () =>
@@ -286,10 +188,11 @@ function DesertDuskSky() {
         side: THREE.BackSide,
         depthWrite: false,
         uniforms: {
-          uZenith: { value: new THREE.Color("#0c2436") },
-          uMid: { value: new THREE.Color("#225268") },
-          uHorizon: { value: new THREE.Color("#ee844a") },
-          uGlow: { value: new THREE.Color("#ffd491") },
+          uZenith: { value: new THREE.Color("#0f2c4c") },
+          uMid: { value: new THREE.Color("#2b6488") },
+          uWarm: { value: new THREE.Color("#e07c58") },
+          uHorizon: { value: new THREE.Color("#f7a965") },
+          uGlow: { value: new THREE.Color("#ffe3ad") },
         },
         vertexShader: `
           varying vec3 vWorldPos;
@@ -302,18 +205,33 @@ function DesertDuskSky() {
         fragmentShader: `
           uniform vec3 uZenith;
           uniform vec3 uMid;
+          uniform vec3 uWarm;
           uniform vec3 uHorizon;
           uniform vec3 uGlow;
           varying vec3 vWorldPos;
+
           void main() {
             vec3 dir = normalize(vWorldPos);
             float h = clamp(dir.y, 0.0, 1.0);
-            vec3 col = mix(uHorizon, uMid, smoothstep(0.02, 0.34, h));
-            col = mix(col, uZenith, smoothstep(0.28, 0.88, h));
+            vec3 col = mix(uHorizon, uWarm, smoothstep(0.01, 0.14, h));
+            col = mix(col, uMid, smoothstep(0.11, 0.42, h));
+            col = mix(col, uZenith, smoothstep(0.36, 0.88, h));
+
             vec3 sunDir = normalize(vec3(0.22, 0.21, -0.95));
             float sunDot = max(dot(dir, sunDir), 0.0);
-            col += uGlow * pow(sunDot, 12.0) * 0.42;
-            col += vec3(1.0, 0.96, 0.85) * smoothstep(0.9965, 0.999, sunDot) * 1.15;
+
+            // Fast smooth analytic desert sunset cloud bands
+            if (dir.y > 0.03) {
+              vec2 uv = dir.xz / (dir.y + 0.26);
+              float w1 = sin(uv.x * 1.5 + sin(uv.y * 1.15) * 0.85) * 0.5 + 0.5;
+              float w2 = cos(uv.y * 2.2 - uv.x * 0.75) * 0.5 + 0.5;
+              float cloudMask = smoothstep(0.50, 0.84, w1 * 0.6 + w2 * 0.4) * smoothstep(0.03, 0.16, dir.y) * smoothstep(0.78, 0.22, dir.y);
+              vec3 cloudCol = mix(vec3(0.98, 0.68, 0.50), vec3(1.0, 0.93, 0.78), pow(sunDot, 2.0));
+              col = mix(col, cloudCol, cloudMask * 0.48);
+            }
+
+            col += uGlow * pow(sunDot, 9.0) * 0.45;
+            col += vec3(1.0, 0.97, 0.88) * smoothstep(0.9958, 0.999, sunDot) * 1.25;
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -325,33 +243,185 @@ function DesertDuskSky() {
 
   return (
     <mesh position={[120, 0, 0]} material={skyMaterial}>
-      <sphereGeometry args={[1100, 32, 20]} />
+      <sphereGeometry args={[1120, 28, 16]} />
     </mesh>
   );
 }
 
-function BoulderInstances({ boulders }: { boulders: readonly BoulderSpec[] }) {
+/**
+ * Renders all smooth wind-eroded sandstone mesas & canyon rim peaks in 3 InstancedMesh draw calls.
+ */
+function SmoothMesaField({
+  mesas,
+  sandstoneMap,
+}: {
+  mesas: readonly MesaSpec[];
+  sandstoneMap: THREE.CanvasTexture;
+}) {
+  const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([null, null, null]);
+
+  const grouped = useMemo(() => {
+    const groups: [MesaSpec[], MesaSpec[], MesaSpec[]] = [[], [], []];
+    for (const m of mesas) groups[m.variant].push(m);
+    return groups;
+  }, [mesas]);
+
+  const geos = useMemo(
+    () => [buildSmoothMesaGeometry(0), buildSmoothMesaGeometry(1), buildSmoothMesaGeometry(2)],
+    [],
+  );
+
+  useEffect(() => () => geos.forEach((g) => g.dispose()), [geos]);
+
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    grouped.forEach((list, variant) => {
+      const mesh = meshRefs.current[variant];
+      if (!mesh) return;
+      list.forEach((m, i) => {
+        dummy.position.set(m.x, -0.8, m.z);
+        dummy.rotation.set(0, m.rotY, 0);
+        dummy.scale.set(m.radius, m.height, m.radius);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        color.set(m.tint);
+        mesh.setColorAt(i, color);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    });
+  }, [grouped]);
+
+  return (
+    <>
+      {grouped.map((list, variant) =>
+        list.length > 0 ? (
+          <instancedMesh
+            key={`mesa-v-${variant}`}
+            ref={(node) => {
+              meshRefs.current[variant] = node;
+            }}
+            args={[geos[variant], undefined, list.length]}
+            frustumCulled={false}
+          >
+            <meshLambertMaterial map={sandstoneMap} />
+          </instancedMesh>
+        ) : null,
+      )}
+    </>
+  );
+}
+
+/**
+ * Smooth wind-rounded desert canyon boulders rendered in a single InstancedMesh draw call.
+ */
+function BoulderInstances({
+  boulders,
+  sandstoneMap,
+}: {
+  boulders: readonly BoulderSpec[];
+  sandstoneMap: THREE.CanvasTexture;
+}) {
   const meshRef = useRef<THREE.InstancedMesh | null>(null);
+  const boulderGeo = useMemo(() => buildSmoothBoulderGeometry(), []);
+
+  useEffect(() => () => boulderGeo.dispose(), [boulderGeo]);
 
   useEffect(() => {
     const mesh = meshRef.current;
     if (!mesh) return;
     const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
     boulders.forEach((b, i) => {
       dummy.position.set(b.x, b.y, b.z);
-      dummy.rotation.set(0.15 * (i % 3), b.rotY, 0.1 * (i % 2));
+      dummy.rotation.set(b.rotX, b.rotY, b.rotZ);
       dummy.scale.set(b.sx, b.sy, b.sz);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
+      color.set(b.tint);
+      mesh.setColorAt(i, color);
     });
     mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
   }, [boulders]);
 
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, boulders.length]} receiveShadow>
-      <dodecahedronGeometry args={[1, 0]} />
-      <meshStandardMaterial color="#8f3825" roughness={0.92} flatShading />
+    <instancedMesh ref={meshRef} args={[boulderGeo, undefined, boulders.length]} frustumCulled={false}>
+      <meshLambertMaterial map={sandstoneMap} />
     </instancedMesh>
+  );
+}
+
+/**
+ * Instanced graceful curved gooseneck trackside lamp pylons (2 draw calls total).
+ */
+function CurvedLampPylons({
+  samples,
+  roadWidth,
+  poleGeo,
+}: {
+  samples: GeneratedTrack["samples"];
+  roadWidth: number;
+  poleGeo: THREE.TubeGeometry;
+}) {
+  const poleRef = useRef<THREE.InstancedMesh | null>(null);
+  const lampRef = useRef<THREE.InstancedMesh | null>(null);
+  const lampHeadGeo = useMemo(() => {
+    const g = new THREE.CapsuleGeometry(0.18, 0.9, 4, 8);
+    g.rotateZ(Math.PI / 2);
+    g.scale(1, 0.45, 0.72);
+    return g;
+  }, []);
+
+  useEffect(() => () => lampHeadGeo.dispose(), [lampHeadGeo]);
+
+  useEffect(() => {
+    const poles = poleRef.current;
+    const lamps = lampRef.current;
+    if (!poles || !lamps) return;
+    const dummy = new THREE.Object3D();
+    const localHead = new THREE.Vector3(1.88, 9.38, 0);
+    const euler = new THREE.Euler(0, 0, 0);
+
+    samples.forEach((s, i) => {
+      const px = s.position[0] - s.right[0] * (roadWidth * 0.5 + 3.05);
+      const pz = s.position[2] - s.right[1] * (roadWidth * 0.5 + 3.05);
+      dummy.position.set(px, -0.25, pz);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      poles.setMatrixAt(i, dummy.matrix);
+
+      euler.set(0, s.yaw, 0);
+      const worldHead = localHead.clone().applyEuler(euler);
+      dummy.position.set(px + worldHead.x, -0.25 + worldHead.y, pz + worldHead.z);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.updateMatrix();
+      lamps.setMatrixAt(i, dummy.matrix);
+    });
+    poles.instanceMatrix.needsUpdate = true;
+    lamps.instanceMatrix.needsUpdate = true;
+    poles.computeBoundingSphere();
+    lamps.computeBoundingSphere();
+  }, [samples, roadWidth]);
+
+  return (
+    <>
+      <instancedMesh ref={poleRef} args={[poleGeo, undefined, samples.length]} frustumCulled={false}>
+        <meshStandardMaterial color="#1e2734" roughness={0.4} metalness={0.78} />
+      </instancedMesh>
+      <instancedMesh ref={lampRef} args={[lampHeadGeo, undefined, samples.length]} frustumCulled={false}>
+        <meshStandardMaterial
+          color="#ffe4b8"
+          emissive="#ffae42"
+          emissiveIntensity={2.0}
+          toneMapped={false}
+        />
+      </instancedMesh>
+    </>
   );
 }
 
@@ -401,7 +471,7 @@ function FollowSunLight() {
 function StartGantryLights() {
   const phase = useGameStore((s) => s.phase);
   const countdown = useGameStore((s) => s.telemetry.countdownValue);
-  const positions = [-3.2, -1.6, 0, 1.6, 3.2];
+  const positions = [-3.4, -1.7, 0, 1.7, 3.4];
 
   return (
     <>
@@ -418,24 +488,40 @@ function StartGantryLights() {
             color = "#1f2937";
             intensity = 0.1;
           }
-        } else if (phase === "menu") {
+        } else if (phase === "menu" || phase === "lobby") {
           color = idx % 2 === 0 ? "#00e5ff" : "#ff9f1c";
-          intensity = 1.6;
+          intensity = 1.7;
         } else {
           color = "#22c55e";
           intensity = 2.9;
         }
 
         return (
-          <mesh key={lx} position={[lx, 9.95, 0]}>
-            <boxGeometry args={[0.88, 0.38, 1.75]} />
-            <meshStandardMaterial
-              color={color}
-              emissive={color}
-              emissiveIntensity={intensity}
-              toneMapped={false}
-            />
-          </mesh>
+          <group key={lx} position={[lx, 9.85, 0]}>
+            {/* Smooth rounded countdown signal pod */}
+            <mesh rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.42, 0.42, 1.9, 18]} />
+              <meshStandardMaterial color="#121821" roughness={0.35} metalness={0.82} />
+            </mesh>
+            <mesh position={[0, 0, 0.96]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.31, 0.31, 0.08, 18]} />
+              <meshStandardMaterial
+                color={color}
+                emissive={color}
+                emissiveIntensity={intensity}
+                toneMapped={false}
+              />
+            </mesh>
+            <mesh position={[0, 0, -0.96]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.31, 0.31, 0.08, 18]} />
+              <meshStandardMaterial
+                color={color}
+                emissive={color}
+                emissiveIntensity={intensity}
+                toneMapped={false}
+              />
+            </mesh>
+          </group>
         );
       })}
     </>
@@ -447,9 +533,10 @@ function isPlayerPayload(payload: IntersectionEnterPayload): boolean {
 }
 
 /**
- * Stylized Neon Canyon modular circuit (Sprint 2 racing engine benchmark).
- * Features solid capped barriers, Rapier sensor checkpoints & turbo boost pads,
- * curvature-placed chevron signs, sandstone canyon arches, and live countdown gantry lights.
+ * Smooth stylized Neon Canyon modular circuit:
+ * - 360-station Catmull-Rom road, curved beveled curbs, unified curved Jersey barriers & cylindrical neon rails
+ * - Rolling desert canyon dunes, instanced smooth wind-eroded sandstone mesas & rounded boulders
+ * - Curved catenary sandstone canyon arches, sleek tubular Start Gantry, Checkpoint Arches & gooseneck lamps
  */
 export function NeonCanyonScene() {
   const track = simulationRuntime.track;
@@ -457,7 +544,10 @@ export function NeonCanyonScene() {
   const nextCheckpoint = (activeCheckpoint + 1) % track.checkpoints.length;
 
   const textures = useMemo(() => {
-    const asphalt = createAsphaltTexture();
+    const asphalt = createAsphaltTextures();
+    const curb = createCurbTexture();
+    const barrier = createBarrierTexture();
+    const sandstone = createSandstoneTextures();
     const sand = createDesertSandTexture();
     const checker = createCheckerTexture();
     const ramp = createRampChevronTexture();
@@ -465,131 +555,130 @@ export function NeonCanyonScene() {
     const boostPad = createBoostPadTexture();
     const chevronRight = createTurnChevronTexture(1);
     const chevronLeft = createTurnChevronTexture(-1);
-    return { asphalt, sand, checker, ramp, gantryBanner, boostPad, chevronRight, chevronLeft };
+    return {
+      asphalt,
+      curb,
+      barrier,
+      sandstone,
+      sand,
+      checker,
+      ramp,
+      gantryBanner,
+      boostPad,
+      chevronRight,
+      chevronLeft,
+    };
   }, []);
 
   const geometries = useMemo(() => {
     const hw = track.roadWidth * 0.5;
-    const curbColorA = new THREE.Color("#f1f5f9");
-    const curbColorB = new THREE.Color("#f05a36");
+    const denseSamples = buildSmoothVisualSamples(track.samples, track.totalLength, 2);
 
-    const road = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: -hw,
-      offsetEnd: hw,
-      yStart: 0.02,
-      yEnd: 0.02,
-      vTileMeters: 16,
-    });
-    const leftCurb = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: -hw - 1.5,
-      offsetEnd: -hw,
-      yStart: 0.06,
-      yEnd: 0.03,
-      vTileMeters: 8,
-      alternatingColors: [curbColorA, curbColorB],
-    });
-    const rightCurb = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: hw,
-      offsetEnd: hw + 1.5,
-      yStart: 0.03,
-      yEnd: 0.06,
-      vTileMeters: 8,
-      alternatingColors: [curbColorB, curbColorA],
-    });
-    // Solid inner face + flat top cap + outer slope for concrete barriers
-    const leftWallInner = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: -hw - 1.55,
-      offsetEnd: -hw - 1.72,
-      yStart: -0.2,
-      yEnd: 1.2,
-      vTileMeters: 16,
-    });
-    const leftWallCap = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: -hw - 2.35,
-      offsetEnd: -hw - 1.72,
-      yStart: 1.2,
-      yEnd: 1.2,
-      vTileMeters: 16,
-    });
-    const leftWallOuter = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: -hw - 2.6,
-      offsetEnd: -hw - 2.35,
-      yStart: -0.25,
-      yEnd: 1.2,
-      vTileMeters: 16,
-    });
-    const rightWallInner = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: hw + 1.55,
-      offsetEnd: hw + 1.72,
-      yStart: -0.2,
-      yEnd: 1.2,
-      vTileMeters: 16,
-    });
-    const rightWallCap = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: hw + 1.72,
-      offsetEnd: hw + 2.35,
-      yStart: 1.2,
-      yEnd: 1.2,
-      vTileMeters: 16,
-    });
-    const rightWallOuter = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: hw + 2.35,
-      offsetEnd: hw + 2.6,
-      yStart: 1.2,
-      yEnd: -0.25,
-      vTileMeters: 16,
-    });
-    const leftNeonRail = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: -hw - 1.5,
-      offsetEnd: -hw - 1.62,
-      yStart: 0.88,
-      yEnd: 1.1,
-      vTileMeters: 16,
-    });
-    const rightNeonRail = buildClosedRibbon({
-      samples: track.samples,
-      totalLength: track.totalLength,
-      offsetStart: hw + 1.5,
-      offsetEnd: hw + 1.62,
-      yStart: 0.88,
-      yEnd: 1.1,
-      vTileMeters: 16,
-    });
-    const rampGeo = buildRampWedgeGeometry(9, 14, 2.0);
+    // Gentle cambered asphalt road deck
+    const roadProfile: ProfilePoint[] = [
+      { offset: -hw, y: 0.015, u: 0 },
+      { offset: 0, y: 0.026, u: 0.5 },
+      { offset: hw, y: 0.015, u: 1 },
+    ];
+    const road = buildClosedProfileRibbon(denseSamples, track.totalLength, roadProfile, 16);
+
+    // Smooth rounded beveled apex curbs (left & right)
+    const leftCurbProfile: ProfilePoint[] = [
+      { offset: -hw - 1.56, y: 0.03, u: 0 },
+      { offset: -hw - 1.25, y: 0.088, u: 0.3 },
+      { offset: -hw - 0.32, y: 0.068, u: 0.78 },
+      { offset: -hw + 0.02, y: 0.016, u: 1 },
+    ];
+    const rightCurbProfile: ProfilePoint[] = [
+      { offset: hw - 0.02, y: 0.016, u: 0 },
+      { offset: hw + 0.32, y: 0.068, u: 0.22 },
+      { offset: hw + 1.25, y: 0.088, u: 0.7 },
+      { offset: hw + 1.56, y: 0.03, u: 1 },
+    ];
+    const leftCurb = buildClosedProfileRibbon(denseSamples, track.totalLength, leftCurbProfile, 7.5);
+    const rightCurb = buildClosedProfileRibbon(denseSamples, track.totalLength, rightCurbProfile, 7.5);
+
+    // Unified smooth curved Jersey/tech concrete barrier profile (left & right)
+    const makeBarrierProfile = (side: -1 | 1): ProfilePoint[] => {
+      const pts: Array<[number, number, number]> = [
+        [hw + 1.48, -0.22, 0],
+        [hw + 1.62, 0.54, 0.24],
+        [hw + 1.78, 1.22, 0.48],
+        [hw + 2.28, 1.22, 0.68],
+        [hw + 2.66, -0.28, 1],
+      ];
+      if (side === -1) {
+        return [...pts].reverse().map(([off, y, u]) => ({ offset: -off, y, u: 1 - u }));
+      }
+      return pts.map(([off, y, u]) => ({ offset: off, y, u }));
+    };
+    const leftBarrier = buildClosedProfileRibbon(
+      denseSamples,
+      track.totalLength,
+      makeBarrierProfile(-1),
+      18,
+    );
+    const rightBarrier = buildClosedProfileRibbon(
+      denseSamples,
+      track.totalLength,
+      makeBarrierProfile(1),
+      18,
+    );
+
+    // Smooth cylindrical glowing neon guardrail tubes nestled cleanly along the inner barrier crest
+    const makeNeonTubeProfile = (side: -1 | 1): ProfilePoint[] => {
+      const cx = side * (hw + 1.62);
+      const cy = 0.96;
+      const r = 0.095;
+      const segs = 6;
+      const out: ProfilePoint[] = [];
+      for (let k = 0; k <= segs; k++) {
+        const a = (k / segs) * Math.PI * 2;
+        out.push({
+          offset: cx + Math.cos(a) * r,
+          y: cy + Math.sin(a) * r,
+          u: k / segs,
+        });
+      }
+      return out;
+    };
+    const leftNeonTube = buildClosedProfileRibbon(
+      denseSamples,
+      track.totalLength,
+      makeNeonTubeProfile(-1),
+      16,
+      true,
+    );
+    const rightNeonTube = buildClosedProfileRibbon(
+      denseSamples,
+      track.totalLength,
+      makeNeonTubeProfile(1),
+      16,
+      true,
+    );
+
+    const { deck: rampDeck, sideRails: rampRails } = buildCurvedRampGeometry(9, 14, 2.0);
+    const dunes = buildDesertDuneGeometry(track);
+    const arches = track.arches.map((arch) => ({
+      id: arch.id,
+      arch,
+      geo: buildNaturalArchGeometry(arch.span, arch.height),
+    }));
+    const props = buildTracksideArchGeometries(track.roadWidth);
 
     return {
       road,
       leftCurb,
       rightCurb,
-      leftWallInner,
-      leftWallCap,
-      leftWallOuter,
-      rightWallInner,
-      rightWallCap,
-      rightWallOuter,
-      leftNeonRail,
-      rightNeonRail,
-      rampGeo,
+      leftBarrier,
+      rightBarrier,
+      leftNeonTube,
+      rightNeonTube,
+      rampDeck,
+      rampRails,
+      dunes,
+      arches,
+      props,
     };
   }, [track]);
 
@@ -600,12 +689,36 @@ export function NeonCanyonScene() {
     boostPadTexRef.current = textures.boostPad;
     return () => {
       boostPadTexRef.current = null;
-      Object.values(textures).forEach((t) => t.dispose());
-      Object.values(geometries).forEach((g) => g.dispose());
+      textures.asphalt.map.dispose();
+      textures.asphalt.bumpMap.dispose();
+      textures.asphalt.roughnessMap?.dispose();
+      textures.curb.dispose();
+      textures.barrier.dispose();
+      textures.sandstone.map.dispose();
+      textures.sandstone.bumpMap.dispose();
+      textures.sand.dispose();
+      textures.checker.dispose();
+      textures.ramp.dispose();
+      textures.gantryBanner.dispose();
+      textures.boostPad.dispose();
+      textures.chevronRight.dispose();
+      textures.chevronLeft.dispose();
+
+      geometries.road.dispose();
+      geometries.leftCurb.dispose();
+      geometries.rightCurb.dispose();
+      geometries.leftBarrier.dispose();
+      geometries.rightBarrier.dispose();
+      geometries.leftNeonTube.dispose();
+      geometries.rightNeonTube.dispose();
+      geometries.rampDeck.dispose();
+      geometries.rampRails.dispose();
+      geometries.dunes.dispose();
+      geometries.arches.forEach((a) => a.geo.dispose());
+      Object.values(geometries.props).forEach((g) => g.dispose());
     };
   }, [textures, geometries]);
 
-  // Animate scrolling chevrons on the 4 turbo boost pads
   useFrame((_, delta) => {
     const tex = boostPadTexRef.current;
     if (tex) {
@@ -615,27 +728,26 @@ export function NeonCanyonScene() {
 
   const finishCp = track.checkpoints[0]!;
   const pylonSamples = useMemo(
-    () => track.samples.filter((_, idx) => idx % 6 === 0),
+    () => track.samples.filter((_, idx) => idx % 9 === 0),
     [track.samples],
   );
 
   return (
     <group>
       <DesertDuskSky />
-      <fog attach="fog" args={["#d97e4a", 240, 880]} />
+      <fog attach="fog" args={["#dd834d", 250, 920]} />
 
-      <hemisphereLight args={["#7ab8d1", "#a34b2f", 1.45]} />
+      <hemisphereLight args={["#84c2db", "#a84e31", 1.5]} />
       <ambientLight intensity={0.34} color="#ffe0c2" />
-      <directionalLight position={[-65, 42, 95]} intensity={1.05} color="#a8d8ea" />
+      <directionalLight position={[-65, 42, 95]} intensity={1.08} color="#a8d8ea" />
       <FollowSunLight />
 
-      {/* Vast textured desert floor (recessed beneath track bed to prevent z-fighting) */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[120, -0.2, 10]} receiveShadow>
-        <planeGeometry args={[2400, 2400]} />
-        <meshStandardMaterial map={textures.sand} roughness={0.95} metalness={0.02} />
+      {/* Smooth undulating desert canyon floor */}
+      <mesh geometry={geometries.dunes} position={[120, -0.22, 10]} receiveShadow>
+        <meshLambertMaterial map={textures.sand} />
       </mesh>
 
-      {/* Solid Rapier ground & jump ramps */}
+      {/* Solid Rapier ground & jump ramps (physics geometry unchanged) */}
       <RigidBody name="track-ground" type="fixed" colliders={false} friction={0} restitution={0}>
         <CuboidCollider args={[1200, 1, 1200]} position={[120, -1, 10]} friction={0} />
         {track.ramps.map((ramp) => {
@@ -701,63 +813,62 @@ export function NeonCanyonScene() {
         ))}
       </RigidBody>
 
-      {/* Asphalt road ribbon */}
+      {/* Smooth 360-segment PBR asphalt road ribbon */}
       <mesh geometry={geometries.road} frustumCulled={false} receiveShadow>
         <meshStandardMaterial
-          map={textures.asphalt}
-          roughness={0.78}
-          metalness={0.08}
+          map={textures.asphalt.map}
+          bumpMap={textures.asphalt.bumpMap}
+          bumpScale={0.04}
+          roughnessMap={textures.asphalt.roughnessMap}
+          roughness={0.74}
+          metalness={0.12}
           polygonOffset
           polygonOffsetFactor={-1}
           polygonOffsetUnits={-1}
         />
       </mesh>
 
-      {/* Alternating rumble curbs */}
+      {/* Smooth rounded beveled rumble curbs */}
       <mesh geometry={geometries.leftCurb} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.7} />
+        <meshStandardMaterial map={textures.curb} roughness={0.62} metalness={0.08} />
       </mesh>
       <mesh geometry={geometries.rightCurb} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.7} />
+        <meshStandardMaterial map={textures.curb} roughness={0.62} metalness={0.08} />
       </mesh>
 
-      {/* Solid capped concrete barriers */}
-      <mesh geometry={geometries.leftWallInner} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial color="#1f2733" roughness={0.62} metalness={0.35} side={THREE.DoubleSide} />
-      </mesh>
-      <mesh geometry={geometries.leftWallCap} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial color="#2c3645" roughness={0.55} metalness={0.42} />
-      </mesh>
-      <mesh geometry={geometries.leftWallOuter} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial color="#1a212c" roughness={0.72} metalness={0.28} side={THREE.DoubleSide} />
-      </mesh>
-      <mesh geometry={geometries.rightWallInner} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial color="#1f2733" roughness={0.62} metalness={0.35} side={THREE.DoubleSide} />
-      </mesh>
-      <mesh geometry={geometries.rightWallCap} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial color="#2c3645" roughness={0.55} metalness={0.42} />
-      </mesh>
-      <mesh geometry={geometries.rightWallOuter} frustumCulled={false} receiveShadow>
-        <meshStandardMaterial color="#1a212c" roughness={0.72} metalness={0.28} side={THREE.DoubleSide} />
-      </mesh>
-
-      {/* Glowing directional neon guardrails: cyan outer, solar amber inner */}
-      <mesh geometry={geometries.leftNeonRail} frustumCulled={false}>
+      {/* Unified smooth curved concrete/steel barriers */}
+      <mesh geometry={geometries.leftBarrier} frustumCulled={false} receiveShadow>
         <meshStandardMaterial
-          color="#00e5ff"
-          emissive="#00e5ff"
-          emissiveIntensity={2.0}
-          toneMapped={false}
+          map={textures.barrier}
+          roughness={0.48}
+          metalness={0.42}
           side={THREE.DoubleSide}
         />
       </mesh>
-      <mesh geometry={geometries.rightNeonRail} frustumCulled={false}>
+      <mesh geometry={geometries.rightBarrier} frustumCulled={false} receiveShadow>
+        <meshStandardMaterial
+          map={textures.barrier}
+          roughness={0.48}
+          metalness={0.42}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Smooth cylindrical glowing neon guardrail tubes */}
+      <mesh geometry={geometries.leftNeonTube} frustumCulled={false}>
+        <meshStandardMaterial
+          color="#00e5ff"
+          emissive="#00e5ff"
+          emissiveIntensity={2.1}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh geometry={geometries.rightNeonTube} frustumCulled={false}>
         <meshStandardMaterial
           color="#ff9f1c"
           emissive="#ff9f1c"
-          emissiveIntensity={1.9}
+          emissiveIntensity={2.0}
           toneMapped={false}
-          side={THREE.DoubleSide}
         />
       </mesh>
 
@@ -774,7 +885,7 @@ export function NeonCanyonScene() {
             emissive="#00e5ff"
             emissiveMap={textures.boostPad}
             emissiveIntensity={1.65}
-            roughness={0.25}
+            roughness={0.22}
             toneMapped={false}
             polygonOffset
             polygonOffsetFactor={-2}
@@ -782,21 +893,28 @@ export function NeonCanyonScene() {
         </mesh>
       ))}
 
-      {/* Modular jump ramps */}
+      {/* Smooth concave launch-curve jump ramps + glowing side tubes */}
       {track.ramps.map((ramp) => (
-        <mesh
+        <group
           key={ramp.id}
-          geometry={geometries.rampGeo}
-          position={[ramp.position[0], 0.04, ramp.position[2]]}
+          position={[ramp.position[0], 0.03, ramp.position[2]]}
           rotation={[0, ramp.yaw, 0]}
-          castShadow
-          receiveShadow
         >
-          <meshStandardMaterial map={textures.ramp} roughness={0.35} metalness={0.35} />
-        </mesh>
+          <mesh geometry={geometries.rampDeck} castShadow receiveShadow>
+            <meshStandardMaterial map={textures.ramp} roughness={0.34} metalness={0.42} />
+          </mesh>
+          <mesh geometry={geometries.rampRails}>
+            <meshStandardMaterial
+              color="#00e5ff"
+              emissive="#00e5ff"
+              emissiveIntensity={2.0}
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
       ))}
 
-      {/* Starting grid boxes (8 slots) */}
+      {/* Smooth circular starting grid pads (8 slots) */}
       {track.startingGrid.map((slot) => (
         <group
           key={slot.slot}
@@ -804,83 +922,66 @@ export function NeonCanyonScene() {
           rotation={[-Math.PI / 2, 0, slot.yaw]}
         >
           <mesh>
-            <ringGeometry args={[1.45, 1.62, 4]} />
-            <meshBasicMaterial color="#f8fafc" transparent opacity={0.42} />
+            <ringGeometry args={[1.42, 1.56, 32]} />
+            <meshBasicMaterial color="#f8fafc" transparent opacity={0.38} depthWrite={false} />
           </mesh>
         </group>
       ))}
 
-      {/* Start / Finish Gantry with double-sided banner and live countdown lights */}
+      {/* Sleek curved tubular Start / Finish Gantry with rounded banner & countdown pods */}
       <group position={finishCp.position} rotation={[0, finishCp.yaw, 0]}>
         <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[track.roadWidth - 0.8, 3.8]} />
-          <meshStandardMaterial map={textures.checker} roughness={0.6} polygonOffset polygonOffsetFactor={-2} />
+          <meshStandardMaterial map={textures.checker} roughness={0.58} polygonOffset polygonOffsetFactor={-2} />
         </mesh>
-        <mesh position={[-track.roadWidth * 0.5 - 2.4, 6.2, 0]} castShadow>
-          <boxGeometry args={[2.1, 12.6, 2.4]} />
-          <meshStandardMaterial color="#1a222d" roughness={0.45} metalness={0.72} />
+        <mesh geometry={geometries.props.gantryArch} castShadow>
+          <meshStandardMaterial color="#18212d" roughness={0.28} metalness={0.84} envMapIntensity={1.4} />
         </mesh>
-        <mesh position={[track.roadWidth * 0.5 + 2.4, 6.2, 0]} castShadow>
-          <boxGeometry args={[2.1, 12.6, 2.4]} />
-          <meshStandardMaterial color="#1a222d" roughness={0.45} metalness={0.72} />
-        </mesh>
-        <mesh position={[-track.roadWidth * 0.5 - 1.32, 6.2, 0]}>
-          <boxGeometry args={[0.18, 10.6, 0.4]} />
-          <meshStandardMaterial color="#00e5ff" emissive="#00e5ff" emissiveIntensity={2.4} toneMapped={false} />
-        </mesh>
-        <mesh position={[track.roadWidth * 0.5 + 1.32, 6.2, 0]}>
-          <boxGeometry args={[0.18, 10.6, 0.4]} />
-          <meshStandardMaterial color="#ff9f1c" emissive="#ff9f1c" emissiveIntensity={2.2} toneMapped={false} />
-        </mesh>
-        <mesh position={[0, 11.4, 0]} castShadow>
-          <boxGeometry args={[track.roadWidth + 7.2, 2.3, 2.6]} />
-          <meshStandardMaterial color="#141a22" roughness={0.38} metalness={0.78} />
-        </mesh>
-        <mesh position={[0, 12.62, 0]}>
-          <boxGeometry args={[track.roadWidth + 6.4, 0.22, 0.45]} />
-          <meshStandardMaterial color="#00e5ff" emissive="#00e5ff" emissiveIntensity={2.4} toneMapped={false} />
-        </mesh>
-        {/* Front & rear banner faces */}
-        <mesh position={[0, 11.4, 1.32]}>
-          <planeGeometry args={[21, 2.05]} />
+        <mesh geometry={geometries.props.gantryTrim}>
           <meshStandardMaterial
-            map={textures.gantryBanner}
-            emissive="#ffffff"
-            emissiveMap={textures.gantryBanner}
-            emissiveIntensity={0.75}
-            roughness={0.35}
+            color="#00e5ff"
+            emissive="#00e5ff"
+            emissiveIntensity={2.3}
+            toneMapped={false}
           />
         </mesh>
-        <mesh position={[0, 11.4, -1.32]} rotation={[0, Math.PI, 0]}>
+        <mesh geometry={geometries.props.gantryBannerShell} position={[0, 11.45, 0]} castShadow>
+          <meshStandardMaterial color="#131b26" roughness={0.24} metalness={0.86} envMapIntensity={1.45} />
+        </mesh>
+        <mesh position={[0, 11.45, 1.2]}>
           <planeGeometry args={[21, 2.05]} />
           <meshStandardMaterial
             map={textures.gantryBanner}
             emissive="#ffffff"
             emissiveMap={textures.gantryBanner}
-            emissiveIntensity={0.65}
-            roughness={0.35}
+            emissiveIntensity={0.78}
+            roughness={0.3}
+          />
+        </mesh>
+        <mesh position={[0, 11.45, -1.2]} rotation={[0, Math.PI, 0]}>
+          <planeGeometry args={[21, 2.05]} />
+          <meshStandardMaterial
+            map={textures.gantryBanner}
+            emissive="#ffffff"
+            emissiveMap={textures.gantryBanner}
+            emissiveIntensity={0.68}
+            roughness={0.3}
           />
         </mesh>
         <StartGantryLights />
       </group>
 
-      {/* Neon checkpoint gates (1..9), highlighting next target */}
+      {/* Smooth parabolic tubular checkpoint arches (1..9), highlighting next target */}
       {track.checkpoints.slice(1).map((cp) => {
         const isNext = cp.index === nextCheckpoint;
         const accent = isNext ? "#00e5ff" : "#ff9f1c";
-        const intensity = isNext ? 2.9 : 0.85;
+        const intensity = isNext ? 2.8 : 0.9;
         return (
           <group key={cp.index} position={cp.position} rotation={[0, cp.yaw, 0]}>
-            <mesh position={[-cp.width * 0.5 - 2.1, 4.2, 0]}>
-              <boxGeometry args={[0.55, 8.6, 0.55]} />
-              <meshStandardMaterial color="#1e2733" roughness={0.5} metalness={0.7} />
+            <mesh geometry={geometries.props.cpFrame}>
+              <meshStandardMaterial color="#1d2734" roughness={0.42} metalness={0.78} />
             </mesh>
-            <mesh position={[cp.width * 0.5 + 2.1, 4.2, 0]}>
-              <boxGeometry args={[0.55, 8.6, 0.55]} />
-              <meshStandardMaterial color="#1e2733" roughness={0.5} metalness={0.7} />
-            </mesh>
-            <mesh position={[0, 8.2, 0]}>
-              <boxGeometry args={[cp.width + 4.4, isNext ? 0.38 : 0.2, 0.24]} />
+            <mesh geometry={geometries.props.cpNeon}>
               <meshStandardMaterial
                 color={accent}
                 emissive={accent}
@@ -892,112 +993,91 @@ export function NeonCanyonScene() {
         );
       })}
 
-      {/* Automatic chevron corner warning signs on sharp outer bends */}
+      {/* Smooth rounded beveled chevron corner warning signs */}
       {track.turnSigns.map((sign) => (
         <group key={sign.id} position={sign.position} rotation={[0, sign.yaw, 0]}>
-          <mesh position={[0, 1.35, 0]}>
-            <boxGeometry args={[0.22, 2.7, 0.22]} />
-            <meshStandardMaterial color="#252f3d" roughness={0.55} metalness={0.7} />
+          <mesh position={[0, 1.32, 0]}>
+            <cylinderGeometry args={[0.1, 0.14, 2.65, 12]} />
+            <meshStandardMaterial color="#252f3d" roughness={0.45} metalness={0.78} />
           </mesh>
-          <mesh position={[0, 2.35, 0.14]}>
-            <planeGeometry args={[3.2, 1.55]} />
+          <mesh geometry={geometries.props.turnSignBoard} position={[0, 2.35, 0.04]}>
+            <meshStandardMaterial color="#141a22" roughness={0.38} metalness={0.7} />
+          </mesh>
+          <mesh position={[0, 2.35, 0.145]}>
+            <planeGeometry args={[3.15, 1.52]} />
             <meshStandardMaterial
               map={sign.direction > 0 ? textures.chevronRight : textures.chevronLeft}
               emissive="#ff9f1c"
               emissiveMap={sign.direction > 0 ? textures.chevronRight : textures.chevronLeft}
-              emissiveIntensity={0.85}
+              emissiveIntensity={0.88}
+              transparent
               side={THREE.DoubleSide}
             />
           </mesh>
         </group>
       ))}
 
-      {/* Monumental natural sandstone canyon arches spanning the circuit */}
-      {track.arches.map((arch) => {
-        const legX = arch.span * 0.5;
-        return (
-          <group key={arch.id} position={[arch.position[0], -0.4, arch.position[2]]} rotation={[0, arch.yaw, 0]}>
-            <mesh position={[-legX, arch.height * 0.45, 0]} rotation={[0, 0, -0.14]} receiveShadow>
-              <cylinderGeometry args={[4.4, 7.6, arch.height, 7]} />
-              <meshStandardMaterial color="#a6422b" roughness={0.92} flatShading />
-            </mesh>
-            <mesh position={[legX, arch.height * 0.45, 0]} rotation={[0, 0, 0.14]} receiveShadow>
-              <cylinderGeometry args={[4.4, 7.6, arch.height, 7]} />
-              <meshStandardMaterial color="#963926" roughness={0.92} flatShading />
-            </mesh>
-            <mesh position={[0, arch.height - 0.8, 0]} rotation={[0.04, 0.06, 0]} castShadow receiveShadow>
-              <boxGeometry args={[arch.span + 5, 5.2, 8.8]} />
-              <meshStandardMaterial color="#b84e34" roughness={0.92} flatShading />
-            </mesh>
-            <mesh position={[0, arch.height + 2.3, 0]}>
-              <boxGeometry args={[arch.span + 2, 1.9, 7.6]} />
-              <meshStandardMaterial color="#d97d48" roughness={0.9} flatShading />
-            </mesh>
-          </group>
-        );
-      })}
-
-      {/* Visual placeholder pickup zone pads (active combat power-ups in Sprint 4) */}
-      {track.pickupPads.map((pad) => (
+      {/* Monumental smooth curved natural sandstone canyon arches */}
+      {geometries.arches.map(({ id, arch, geo }) => (
         <mesh
-          key={pad.id}
-          position={[pad.position[0], 0.055, pad.position[2]]}
-          rotation={[-Math.PI / 2, 0, pad.yaw + Math.PI / 4]}
+          key={id}
+          geometry={geo}
+          position={[arch.position[0], -0.4, arch.position[2]]}
+          rotation={[0, arch.yaw, 0]}
+          castShadow
+          receiveShadow
         >
-          <ringGeometry args={[0.75, 1.05, 4]} />
-          <meshBasicMaterial color="#00e5ff" transparent opacity={0.5} />
+          <meshLambertMaterial
+            map={textures.sandstone.map}
+            bumpMap={textures.sandstone.bumpMap}
+            bumpScale={0.22}
+          />
         </mesh>
       ))}
 
-      {/* Trackside beacon light pylons */}
-      {pylonSamples.map((s, idx) => {
-        const px = s.position[0] - s.right[0] * (track.roadWidth * 0.5 + 3.0);
-        const pz = s.position[2] - s.right[1] * (track.roadWidth * 0.5 + 3.0);
-        return (
-          <group key={`pylon-${idx}`} position={[px, -0.25, pz]} rotation={[0, s.yaw, 0]}>
-            <mesh position={[0, 4.8, 0]}>
-              <cylinderGeometry args={[0.14, 0.22, 9.6, 6]} />
-              <meshStandardMaterial color="#202833" roughness={0.5} metalness={0.7} />
-            </mesh>
-            <mesh position={[0.9, 9.2, 0]}>
-              <boxGeometry args={[1.9, 0.22, 0.45]} />
-              <meshStandardMaterial
-                color="#ffd7a0"
-                emissive="#ffae42"
-                emissiveIntensity={1.8}
-                toneMapped={false}
-              />
-            </mesh>
-          </group>
-        );
-      })}
-
-      {/* Stylized faceted canyon mesas & buttes */}
-      {env.mesas.map((m) => (
-        <group key={m.id} position={[m.x, -0.3, m.z]} rotation={[0, m.rotY, 0]}>
-          <mesh position={[0, m.height * 0.5, 0]} receiveShadow>
-            <cylinderGeometry args={[m.radiusTop, m.radiusBottom, m.height, m.sides]} />
-            <meshStandardMaterial color={m.color} roughness={0.92} flatShading />
+      {/* Smooth circular glowing pickup zone projector pads */}
+      {track.pickupPads.map((pad) => (
+        <group
+          key={pad.id}
+          position={[pad.position[0], 0.055, pad.position[2]]}
+          rotation={[-Math.PI / 2, 0, pad.yaw]}
+        >
+          <mesh>
+            <ringGeometry args={[0.88, 1.12, 32]} />
+            <meshBasicMaterial
+              color="#00e5ff"
+              transparent
+              opacity={0.62}
+              depthWrite={false}
+              toneMapped={false}
+            />
           </mesh>
-          {m.hasCap && (
-            <mesh position={[0, m.height + 2.2, 0]}>
-              <cylinderGeometry args={[m.radiusTop * 0.88, m.radiusTop * 1.03, 4.4, m.sides]} />
-              <meshStandardMaterial color="#e08955" roughness={0.9} flatShading />
-            </mesh>
-          )}
+          <mesh>
+            <circleGeometry args={[0.82, 28]} />
+            <meshBasicMaterial
+              color="#00e5ff"
+              transparent
+              opacity={0.14}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+            />
+          </mesh>
         </group>
       ))}
 
-      {/* Monumental distant canyon rim ring */}
-      {env.rimMesas.map((m) => (
-        <mesh key={m.id} position={[m.x, m.height * 0.5 - 0.5, m.z]} rotation={[0, m.rotY, 0]}>
-          <cylinderGeometry args={[m.radiusTop, m.radiusBottom, m.height, m.sides]} />
-          <meshStandardMaterial color={m.color} roughness={0.96} flatShading />
-        </mesh>
-      ))}
+      {/* Graceful instanced gooseneck lamp pylons */}
+      <CurvedLampPylons
+        samples={pylonSamples}
+        roadWidth={track.roadWidth}
+        poleGeo={geometries.props.lampPole}
+      />
 
+      {/* Smooth wind-eroded instanced sandstone canyon mesas & distant rim */}
+      <SmoothMesaField mesas={env.mesas} sandstoneMap={textures.sandstone.map} />
+
+      {/* Smooth wind-rounded desert boulders */}
       <group position={[0, -0.25, 0]}>
-        <BoulderInstances boulders={env.boulders} />
+        <BoulderInstances boulders={env.boulders} sandstoneMap={textures.sandstone.map} />
       </group>
     </group>
   );

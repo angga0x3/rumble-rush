@@ -1,8 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, type RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 import * as THREE from "three";
 import { getVehicleById, type VehicleId, type VehicleLivery } from "@rumble-rush/shared";
+import {
+  getContactShadowTexture,
+  getPlasmaFlameTexture,
+  getSoftUnderglowTexture,
+} from "@/game/effects/vfxTextures";
+import { getSmoothVehicleGeometries } from "./vehicleGeometry";
 
 interface VehicleChassisProps {
   vehicleId: VehicleId;
@@ -14,155 +20,9 @@ interface VehicleChassisProps {
 }
 
 /**
- * Helper that extrudes a 2D side-profile shape (nose at +X, tail at -X)
- * centered along width so rotating by +PI/2 around Y points the nose down -Z.
- */
-function extrudeCenteredProfile(
-  points: ReadonlyArray<[number, number]>,
-  width: number,
-  bevelSize = 0.08,
-): THREE.ExtrudeGeometry {
-  const shape = new THREE.Shape();
-  const first = points[0]!;
-  shape.moveTo(first[0], first[1]);
-  for (let i = 1; i < points.length; i++) {
-    const p = points[i]!;
-    shape.lineTo(p[0], p[1]);
-  }
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: width,
-    bevelEnabled: true,
-    bevelThickness: bevelSize,
-    bevelSize: bevelSize * 0.75,
-    bevelSegments: 2,
-    curveSegments: 6,
-  });
-  geo.translate(0, 0, -width * 0.5);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function buildSculptedGeometries(vehicleId: VehicleId) {
-  if (vehicleId === "rs-04-viper") {
-    // Low-slung razor hypercar interceptor silhouette
-    const hull = extrudeCenteredProfile(
-      [
-        [-2.25, 0.28],
-        [2.28, 0.24],
-        [2.44, 0.42],
-        [1.92, 0.58],
-        [0.85, 0.68],
-        [-0.35, 0.72],
-        [-1.85, 0.78],
-        [-2.26, 0.62],
-      ],
-      1.68,
-      0.08,
-    );
-    const canopy = extrudeCenteredProfile(
-      [
-        [-1.18, 0.68],
-        [1.08, 0.64],
-        [0.32, 1.04],
-        [-0.68, 1.02],
-      ],
-      1.1,
-      0.06,
-    );
-    const sidepod = extrudeCenteredProfile(
-      [
-        [-1.32, 0.26],
-        [1.15, 0.26],
-        [0.88, 0.62],
-        [-1.18, 0.68],
-      ],
-      0.26,
-      0.04,
-    );
-    return { hull, canopy, sidepod, canopyColor: "#0c222e" };
-  }
-
-  if (vehicleId === "mk-07-titan") {
-    // Broad, muscular armored desert combat brawler
-    const hull = extrudeCenteredProfile(
-      [
-        [-2.2, 0.34],
-        [2.18, 0.34],
-        [2.32, 0.64],
-        [1.65, 0.84],
-        [0.55, 0.9],
-        [-1.95, 0.94],
-        [-2.24, 0.74],
-      ],
-      1.86,
-      0.09,
-    );
-    const canopy = extrudeCenteredProfile(
-      [
-        [-1.1, 0.88],
-        [0.95, 0.86],
-        [0.48, 1.32],
-        [-0.78, 1.32],
-      ],
-      1.3,
-      0.06,
-    );
-    const sidepod = extrudeCenteredProfile(
-      [
-        [-1.45, 0.34],
-        [1.35, 0.34],
-        [1.18, 0.78],
-        [-1.32, 0.82],
-      ],
-      0.34,
-      0.05,
-    );
-    return { hull, canopy, sidepod, canopyColor: "#142029" };
-  }
-
-  // Default: Striker VX-01 balanced GT combat coupe
-  const hull = extrudeCenteredProfile(
-    [
-      [-2.22, 0.3],
-      [2.22, 0.28],
-      [2.38, 0.48],
-      [1.75, 0.68],
-      [0.72, 0.78],
-      [-0.6, 0.82],
-      [-1.95, 0.86],
-      [-2.24, 0.66],
-    ],
-    1.72,
-    0.08,
-  );
-  const canopy = extrudeCenteredProfile(
-    [
-      [-1.12, 0.76],
-      [0.98, 0.72],
-      [0.32, 1.18],
-      [-0.72, 1.16],
-    ],
-    1.18,
-    0.06,
-  );
-  const sidepod = extrudeCenteredProfile(
-    [
-      [-1.3, 0.28],
-      [1.2, 0.28],
-      [0.96, 0.68],
-      [-1.16, 0.74],
-    ],
-    0.28,
-    0.04,
-  );
-  return { hull, canopy, sidepod, canopyColor: "#0e2430" };
-}
-
-/**
- * Sculpted beveled procedural vehicle bodywork supporting all three Sprint 2 classes.
- * Designed as a clean drop-in boundary so external `.glb` meshes can replace it later.
+ * Smooth 3D lofted arcade vehicle bodywork with automotive clearcoat paint,
+ * curved wheel arches, wrap-around glass canopy, cambered airfoil GT wing,
+ * curved LED lightblades, radial soft underglow, and volumetric plasma plumes.
  */
 export function VehicleChassis({
   vehicleId,
@@ -175,230 +35,236 @@ export function VehicleChassis({
   const vehicle = getVehicleById(vehicleId);
   const livery = liveryOverride ?? vehicle.livery;
   const isTitan = vehicleId === "mk-07-titan";
-  const isViper = vehicleId === "rs-04-viper";
 
-  const geos = useMemo(() => buildSculptedGeometries(vehicleId), [vehicleId]);
+  const geos = useMemo(() => getSmoothVehicleGeometries(vehicleId), [vehicleId]);
+  const plasmaTex = useMemo(() => getPlasmaFlameTexture(), []);
+  const underglowTex = useMemo(() => getSoftUnderglowTexture(), []);
+  const shadowTex = useMemo(() => getContactShadowTexture(), []);
 
-  useEffect(() => {
-    return () => {
-      geos.hull.dispose();
-      geos.canopy.dispose();
-      geos.sidepod.dispose();
-    };
-  }, [geos]);
-
-  const sideOffset = isTitan ? 1.04 : 0.96;
-  const wingY = isViper ? 1.02 : isTitan ? 1.24 : 1.16;
-  const wingZ = isViper ? 2.1 : 2.04;
-  const roofY = isViper ? 1.1 : isTitan ? 1.39 : 1.24;
+  const endplateX = geos.wingSpan * 0.5;
 
   return (
     <group>
-      {/* Sculpted main beveled fuselage */}
-      <mesh geometry={geos.hull} rotation={[0, Math.PI / 2, 0]} castShadow receiveShadow>
-        <meshStandardMaterial color={livery.primary} roughness={0.24} metalness={0.42} />
+      {/* Smooth 3D lofted main fuselage with glossy automotive finish */}
+      <mesh geometry={geos.hull} castShadow receiveShadow>
+        <meshStandardMaterial
+          color={livery.primary}
+          roughness={0.16}
+          metalness={0.5}
+          envMapIntensity={1.55}
+        />
       </mesh>
 
-      {/* Glossy sculpted fighter canopy */}
-      <mesh geometry={geos.canopy} rotation={[0, Math.PI / 2, 0]} castShadow>
-        <meshStandardMaterial color={geos.canopyColor} roughness={0.08} metalness={0.94} />
+      {/* Smooth wrap-around teardrop tinted glass canopy */}
+      <mesh geometry={geos.canopy} castShadow>
+        <meshStandardMaterial
+          color={geos.canopyColor}
+          roughness={0.06}
+          metalness={0.92}
+          envMapIntensity={1.9}
+        />
       </mesh>
 
-      {/* Sculpted sidepod intakes */}
-      <mesh
-        geometry={geos.sidepod}
-        position={[-sideOffset, 0, 0]}
-        rotation={[0, Math.PI / 2, 0]}
-        castShadow
-      >
-        <meshStandardMaterial color={livery.accent} roughness={0.3} metalness={0.32} />
+      {/* Smooth curved aerodynamic sidepod intakes */}
+      <mesh geometry={geos.sidepodLeft} castShadow>
+        <meshStandardMaterial color={livery.accent} roughness={0.22} metalness={0.38} envMapIntensity={1.25} />
       </mesh>
-      <mesh
-        geometry={geos.sidepod}
-        position={[sideOffset, 0, 0]}
-        rotation={[0, Math.PI / 2, 0]}
-        castShadow
-      >
-        <meshStandardMaterial color={livery.accent} roughness={0.3} metalness={0.32} />
+      <mesh geometry={geos.sidepodRight} castShadow>
+        <meshStandardMaterial color={livery.accent} roughness={0.22} metalness={0.38} envMapIntensity={1.25} />
       </mesh>
 
-      {/* Shared reactive emissive neon side trim & headlights */}
-      <mesh position={[-(sideOffset + 0.16), isTitan ? 0.56 : 0.48, 0.08]}>
-        <boxGeometry args={[0.05, 0.08, 1.9]} />
+      {/* Curved neon side-trim energy tubes hugging the sidepods */}
+      <mesh geometry={geos.sideTrimLeft}>
         <meshStandardMaterial
           ref={emissiveTrimRef}
           color={livery.emissive}
           emissive={livery.emissive}
-          emissiveIntensity={1.7}
+          emissiveIntensity={1.85}
           toneMapped={false}
         />
       </mesh>
-      <mesh position={[sideOffset + 0.16, isTitan ? 0.56 : 0.48, 0.08]}>
-        <boxGeometry args={[0.05, 0.08, 1.9]} />
+      <mesh geometry={geos.sideTrimRight}>
         <meshStandardMaterial
           color={livery.emissive}
           emissive={livery.emissive}
-          emissiveIntensity={1.7}
+          emissiveIntensity={1.85}
           toneMapped={false}
         />
       </mesh>
 
-      {/* Dark carbon undertray & rear diffuser */}
-      <mesh position={[0, 0.25, 0]} castShadow receiveShadow>
-        <boxGeometry args={[isTitan ? 2.16 : 2.0, 0.14, 4.48]} />
-        <meshStandardMaterial color={livery.secondary} roughness={0.65} metalness={0.45} />
-      </mesh>
-      <mesh position={[0, 0.34, 2.2]}>
-        <boxGeometry args={[1.65, 0.22, 0.24]} />
-        <meshStandardMaterial color="#11151b" roughness={0.5} metalness={0.65} />
+      {/* Curved aerodynamic front splitter lip */}
+      <mesh geometry={geos.splitter} position={[0, geos.splitterY, geos.splitterZ]} castShadow>
+        <meshStandardMaterial color={livery.secondary} roughness={0.36} metalness={0.74} />
       </mesh>
 
-      {/* Front splitter / bullbar bumper */}
-      <mesh position={[0, isTitan ? 0.48 : 0.28, -2.36]} castShadow>
-        <boxGeometry args={[isTitan ? 2.28 : 2.12, isTitan ? 0.3 : 0.16, 0.3]} />
-        <meshStandardMaterial color={livery.secondary} roughness={0.42} metalness={0.72} />
-      </mesh>
-      <mesh position={[0, isTitan ? 0.56 : 0.36, -2.49]}>
-        <boxGeometry args={[isTitan ? 1.85 : 1.5, 0.06, 0.08]} />
-        <meshStandardMaterial color={livery.accent} roughness={0.35} metalness={0.45} />
-      </mesh>
-
-      {/* Hood racing stripe */}
-      <mesh position={[0, isViper ? 0.65 : isTitan ? 0.87 : 0.74, -1.35]} rotation={[0.14, 0, 0]}>
-        <boxGeometry args={[isViper ? 0.32 : 0.46, 0.025, 1.48]} />
-        <meshStandardMaterial color={livery.accent} roughness={0.3} metalness={0.28} />
-      </mesh>
-
-      {/* Roof weapon hardpoint (class-distinct silhouette, active combat in Sprint 4) */}
-      <group position={[0, roofY, 0.22]}>
-        <mesh castShadow>
-          <boxGeometry args={[isTitan ? 0.92 : isViper ? 0.52 : 0.66, isTitan ? 0.2 : 0.14, 0.72]} />
-          <meshStandardMaterial color="#252d3a" roughness={0.34} metalness={0.8} />
+      {/* Smooth sculpted roof combat weapon fairing & cylindrical barrels */}
+      <group position={geos.roofPodPos}>
+        <mesh geometry={geos.roofPod} castShadow>
+          <meshStandardMaterial color="#202938" roughness={0.24} metalness={0.84} envMapIntensity={1.3} />
         </mesh>
         {isTitan ? (
           <>
-            <mesh position={[-0.32, 0.04, -0.36]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.09, 0.09, 0.46, 8]} />
-              <meshStandardMaterial color="#475569" roughness={0.3} metalness={0.86} />
-            </mesh>
-            <mesh position={[0, 0.04, -0.36]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.09, 0.09, 0.46, 8]} />
-              <meshStandardMaterial color="#475569" roughness={0.3} metalness={0.86} />
-            </mesh>
-            <mesh position={[0.32, 0.04, -0.36]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.09, 0.09, 0.46, 8]} />
-              <meshStandardMaterial color="#475569" roughness={0.3} metalness={0.86} />
-            </mesh>
+            {[-0.28, 0, 0.28].map((bx) => (
+              <mesh key={bx} position={[bx, 0.06, -0.34]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.075, 0.088, 0.48, 12]} />
+                <meshStandardMaterial color="#475569" roughness={0.26} metalness={0.88} />
+              </mesh>
+            ))}
           </>
         ) : (
           <>
-            <mesh position={[-0.18, 0.02, -0.42]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.055, 0.055, 0.42, 8]} />
-              <meshStandardMaterial color="#64748b" roughness={0.28} metalness={0.88} />
-            </mesh>
-            <mesh position={[0.18, 0.02, -0.42]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.055, 0.055, 0.42, 8]} />
-              <meshStandardMaterial color="#64748b" roughness={0.28} metalness={0.88} />
-            </mesh>
+            {[-0.15, 0.15].map((bx) => (
+              <mesh key={bx} position={[bx, 0.04, -0.38]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.048, 0.056, 0.44, 12]} />
+                <meshStandardMaterial color="#64748b" roughness={0.24} metalness={0.9} />
+              </mesh>
+            ))}
           </>
         )}
-        <mesh position={[0, isTitan ? 0.12 : 0.09, -0.14]}>
-          <boxGeometry args={[0.32, 0.04, 0.08]} />
+        {/* Smooth cylindrical weapon status core */}
+        <mesh position={[0, isTitan ? 0.16 : 0.12, -0.06]} rotation={[0, 0, Math.PI / 2]}>
+          <capsuleGeometry args={[0.028, 0.22, 4, 8]} />
           <meshStandardMaterial
             color={livery.accent}
             emissive={livery.accent}
-            emissiveIntensity={1.9}
+            emissiveIntensity={2.0}
             toneMapped={false}
           />
         </mesh>
       </group>
 
-      {/* Rear aero spoiler wing */}
-      <group position={[0, wingY, wingZ]}>
-        <mesh position={[-0.68, -0.18, 0]} castShadow>
-          <boxGeometry args={[0.08, 0.34, 0.28]} />
-          <meshStandardMaterial color={livery.secondary} roughness={0.4} metalness={0.75} />
+      {/* Cambered airfoil rear GT wing + curved swan-neck pylons + beveled endplates */}
+      <group position={geos.wingPos}>
+        <mesh geometry={geos.wingPylonLeft} castShadow>
+          <meshStandardMaterial color={livery.secondary} roughness={0.34} metalness={0.8} />
         </mesh>
-        <mesh position={[0.68, -0.18, 0]} castShadow>
-          <boxGeometry args={[0.08, 0.34, 0.28]} />
-          <meshStandardMaterial color={livery.secondary} roughness={0.4} metalness={0.75} />
+        <mesh geometry={geos.wingPylonRight} castShadow>
+          <meshStandardMaterial color={livery.secondary} roughness={0.34} metalness={0.8} />
         </mesh>
-        <mesh rotation={[0.14, 0, 0]} castShadow>
-          <boxGeometry args={[isViper ? 2.26 : isTitan ? 2.18 : 2.12, 0.08, isViper ? 0.4 : 0.48]} />
-          <meshStandardMaterial color={livery.secondary} roughness={0.26} metalness={0.72} />
+        <mesh geometry={geos.wingBlade} rotation={[0.14, 0, 0]} castShadow>
+          <meshStandardMaterial color={livery.secondary} roughness={0.2} metalness={0.76} envMapIntensity={1.35} />
         </mesh>
-        <mesh position={[isViper ? -1.14 : -1.07, 0.02, 0.02]}>
-          <boxGeometry args={[0.06, isViper ? 0.34 : 0.28, 0.56]} />
-          <meshStandardMaterial color={livery.accent} roughness={0.3} metalness={0.35} />
+        <mesh geometry={geos.wingEndplate} position={[-endplateX, 0.05, 0.08]}>
+          <meshStandardMaterial color={livery.accent} roughness={0.24} metalness={0.4} />
         </mesh>
-        <mesh position={[isViper ? 1.14 : 1.07, 0.02, 0.02]}>
-          <boxGeometry args={[0.06, isViper ? 0.34 : 0.28, 0.56]} />
-          <meshStandardMaterial color={livery.accent} roughness={0.3} metalness={0.35} />
+        <mesh geometry={geos.wingEndplate} position={[endplateX, 0.05, 0.08]}>
+          <meshStandardMaterial color={livery.accent} roughness={0.24} metalness={0.4} />
         </mesh>
       </group>
 
-      {/* Razor LED headlights */}
-      <mesh position={[-0.62, isTitan ? 0.68 : 0.54, -2.26]}>
-        <boxGeometry args={[0.48, 0.08, 0.09]} />
+      {/* Curved swept LED headlight blades */}
+      <mesh geometry={geos.headlightLeft}>
         <meshStandardMaterial
-          color="#e0faff"
+          color="#e8fcff"
           emissive={livery.emissive}
-          emissiveIntensity={2.8}
+          emissiveIntensity={2.9}
           toneMapped={false}
         />
       </mesh>
-      <mesh position={[0.62, isTitan ? 0.68 : 0.54, -2.26]}>
-        <boxGeometry args={[0.48, 0.08, 0.09]} />
+      <mesh geometry={geos.headlightRight}>
         <meshStandardMaterial
-          color="#e0faff"
+          color="#e8fcff"
           emissive={livery.emissive}
-          emissiveIntensity={2.8}
+          emissiveIntensity={2.9}
           toneMapped={false}
         />
       </mesh>
 
-      {/* Full-width reactive crimson taillight blade */}
-      <mesh position={[0, isTitan ? 0.78 : isViper ? 0.64 : 0.72, 2.24]}>
-        <boxGeometry args={[1.72, 0.1, 0.07]} />
+      {/* Curved full-width reactive crimson LED taillight arc */}
+      <mesh geometry={geos.taillightBar}>
         <meshStandardMaterial
           ref={brakeMatRef}
           color="#ff3b5c"
           emissive="#ff1e42"
-          emissiveIntensity={1.6}
+          emissiveIntensity={1.8}
           toneMapped={false}
         />
       </mesh>
 
-      {/* Twin rear nitro thruster nozzles + animated plasma cones */}
-      <group position={[-0.46, 0.44, 2.3]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.16, 0.2, 0.24, 12]} />
-          <meshStandardMaterial color="#334155" roughness={0.24} metalness={0.9} />
+      {/* Twin smooth LatheGeometry thruster nozzles + dual-layer additive plasma plumes */}
+      <group position={[-geos.nozzleX, geos.nozzleY, geos.nozzleZ]}>
+        <mesh geometry={geos.nozzle}>
+          <meshStandardMaterial color="#334155" roughness={0.22} metalness={0.92} side={THREE.DoubleSide} />
         </mesh>
-        <mesh ref={flameLeftRef} position={[0, 0, 0.68]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
-          <coneGeometry args={[0.17, 1.35, 10]} />
-          <meshBasicMaterial color={livery.emissive} transparent opacity={0.88} toneMapped={false} />
+        <mesh ref={flameLeftRef} geometry={geos.plumeOuter} position={[0, 0, 0.06]} visible={false}>
+          <meshBasicMaterial
+            color={livery.emissive}
+            map={plasmaTex}
+            transparent
+            opacity={0.86}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+          <mesh geometry={geos.plumeCore}>
+            <meshBasicMaterial
+              color="#ffffff"
+              map={plasmaTex}
+              transparent
+              opacity={0.92}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+              side={THREE.DoubleSide}
+              toneMapped={false}
+            />
+          </mesh>
         </mesh>
       </group>
-      <group position={[0.46, 0.44, 2.3]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.16, 0.2, 0.24, 12]} />
-          <meshStandardMaterial color="#334155" roughness={0.24} metalness={0.9} />
+      <group position={[geos.nozzleX, geos.nozzleY, geos.nozzleZ]}>
+        <mesh geometry={geos.nozzle}>
+          <meshStandardMaterial color="#334155" roughness={0.22} metalness={0.92} side={THREE.DoubleSide} />
         </mesh>
-        <mesh ref={flameRightRef} position={[0, 0, 0.68]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
-          <coneGeometry args={[0.17, 1.35, 10]} />
-          <meshBasicMaterial color={livery.emissive} transparent opacity={0.88} toneMapped={false} />
+        <mesh ref={flameRightRef} geometry={geos.plumeOuter} position={[0, 0, 0.06]} visible={false}>
+          <meshBasicMaterial
+            color={livery.emissive}
+            map={plasmaTex}
+            transparent
+            opacity={0.86}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+          <mesh geometry={geos.plumeCore}>
+            <meshBasicMaterial
+              color="#ffffff"
+              map={plasmaTex}
+              transparent
+              opacity={0.92}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+              side={THREE.DoubleSide}
+              toneMapped={false}
+            />
+          </mesh>
         </mesh>
       </group>
 
-      {/* Subtle underglow wash */}
-      <mesh position={[0, 0.19, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[1.8, 3.8]} />
+      {/* Soft grounded ambient-occlusion shadow + smooth radial neon underglow halo */}
+      <mesh position={[0, 0.055, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={geos.underglowScale} />
+        <meshBasicMaterial
+          map={shadowTex}
+          transparent
+          opacity={0.62}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-2}
+        />
+      </mesh>
+      <mesh position={[0, 0.065, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[geos.underglowScale[0] * 1.05, geos.underglowScale[1] * 1.04]} />
         <meshBasicMaterial
           color={livery.emissive}
+          map={underglowTex}
           transparent
-          opacity={0.14}
-          side={THREE.DoubleSide}
+          opacity={0.34}
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
+          toneMapped={false}
+          polygonOffset
+          polygonOffsetFactor={-3}
         />
       </mesh>
     </group>

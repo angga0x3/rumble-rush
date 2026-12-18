@@ -16,6 +16,7 @@ import { inputManager } from "@/game/engine/InputManager";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { useGameStore } from "@/stores/useGameStore";
 import { VehicleChassis } from "./VehicleChassis";
+import { SmoothWheel } from "./SmoothWheel";
 import { ShieldDome } from "@/game/combat/ShieldDome";
 
 const WHEEL_POSITIONS: ReadonlyArray<{
@@ -38,49 +39,6 @@ const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const COLOR_TIER_1 = new THREE.Color("#ffae00");
 const COLOR_TIER_2 = new THREE.Color("#00f0ff");
 const COLOR_DEFAULT = new THREE.Color("#00e5ff");
-
-interface WheelMeshProps {
-  isFront: boolean;
-  side: -1 | 1;
-  rimColor: string;
-  isHeavy: boolean;
-  spinRef: (node: THREE.Group | null) => void;
-}
-
-function StylizedWheel({ isFront, side, rimColor, isHeavy, spinRef }: WheelMeshProps) {
-  const scale = isHeavy ? 1.09 : 1;
-  const radius = (isFront ? 0.42 : 0.45) * scale;
-  const width = (isFront ? 0.34 : 0.4) * scale;
-  return (
-    <group ref={spinRef}>
-      <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
-        <cylinderGeometry args={[radius, radius, width, 18]} />
-        <meshStandardMaterial color="#14171c" roughness={0.86} metalness={0.08} />
-      </mesh>
-      <mesh rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[radius * 0.62, radius * 0.62, width + 0.02, 12]} />
-        <meshStandardMaterial color="#3a4350" roughness={0.32} metalness={0.82} />
-      </mesh>
-      <mesh>
-        <boxGeometry args={[width + 0.035, radius * 1.05, 0.085]} />
-        <meshStandardMaterial color="#cbd5e1" roughness={0.28} metalness={0.85} />
-      </mesh>
-      <mesh rotation={[Math.PI / 2, 0, 0]}>
-        <boxGeometry args={[width + 0.035, radius * 1.05, 0.085]} />
-        <meshStandardMaterial color="#cbd5e1" roughness={0.28} metalness={0.85} />
-      </mesh>
-      <mesh rotation={[0, Math.PI / 2, 0]} position={[side * (width * 0.51), 0, 0]}>
-        <torusGeometry args={[radius * 0.66, 0.024, 6, 18]} />
-        <meshStandardMaterial
-          color={rimColor}
-          emissive={rimColor}
-          emissiveIntensity={1.6}
-          toneMapped={false}
-        />
-      </mesh>
-    </group>
-  );
-}
 
 /**
  * Player vehicle driven by a Rapier dynamic RigidBody with downward raycast ground check
@@ -302,7 +260,7 @@ export function TestVehicle() {
             ref={w.id === "fl" ? frontLeftPivotRef : frontRightPivotRef}
             position={w.pos}
           >
-            <StylizedWheel
+            <SmoothWheel
               isFront
               side={w.side}
               rimColor={vehicleStats.livery.emissive}
@@ -314,7 +272,7 @@ export function TestVehicle() {
           </group>
         ) : (
           <group key={w.id} position={w.pos}>
-            <StylizedWheel
+            <SmoothWheel
               isFront={false}
               side={w.side}
               rimColor={vehicleStats.livery.emissive}

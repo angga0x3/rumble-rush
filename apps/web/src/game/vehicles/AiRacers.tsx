@@ -13,16 +13,22 @@ import { AI_ROSTER, type AiRacerProfile } from "@rumble-rush/shared";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { useGameStore } from "@/stores/useGameStore";
 import { VehicleChassis } from "./VehicleChassis";
+import { SmoothWheel } from "./SmoothWheel";
 import { ShieldDome } from "@/game/combat/ShieldDome";
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const scratchQuat = new THREE.Quaternion();
 
-const WHEEL_OFFSETS: ReadonlyArray<{ id: string; pos: [number, number, number]; front: boolean }> = [
-  { id: "fl", pos: [-1.04, 0.42, -1.42], front: true },
-  { id: "fr", pos: [1.04, 0.42, -1.42], front: true },
-  { id: "rl", pos: [-1.08, 0.45, 1.38], front: false },
-  { id: "rr", pos: [1.08, 0.45, 1.38], front: false },
+const WHEEL_OFFSETS: ReadonlyArray<{
+  id: string;
+  pos: [number, number, number];
+  front: boolean;
+  side: -1 | 1;
+}> = [
+  { id: "fl", pos: [-1.04, 0.42, -1.42], front: true, side: -1 },
+  { id: "fr", pos: [1.04, 0.42, -1.42], front: true, side: 1 },
+  { id: "rl", pos: [-1.08, 0.45, 1.38], front: false, side: -1 },
+  { id: "rr", pos: [1.08, 0.45, 1.38], front: false, side: 1 },
 ];
 
 function createNameplateTexture(name: string, accent: string): THREE.CanvasTexture {
@@ -63,7 +69,7 @@ interface AiRacerMeshProps {
 function AiRacerMesh({ profile, index }: AiRacerMeshProps) {
   const bodyRef = useRef<RapierRigidBody | null>(null);
   const chassisRef = useRef<THREE.Group | null>(null);
-  const wheelRefs = useRef<Array<THREE.Mesh | null>>([null, null, null, null]);
+  const wheelRefs = useRef<Array<THREE.Group | null>>([null, null, null, null]);
   const flameLeftRef = useRef<THREE.Mesh | null>(null);
   const flameRightRef = useRef<THREE.Mesh | null>(null);
   const spriteRef = useRef<THREE.Sprite | null>(null);
@@ -177,23 +183,20 @@ function AiRacerMesh({ profile, index }: AiRacerMeshProps) {
         />
       </group>
 
-      {WHEEL_OFFSETS.map((w, i) => {
-        const radius = (w.front ? 0.42 : 0.45) * (isHeavy ? 1.09 : 1);
-        const width = (w.front ? 0.34 : 0.4) * (isHeavy ? 1.09 : 1);
-        return (
-          <mesh
-            key={w.id}
-            ref={(node) => {
+      {WHEEL_OFFSETS.map((w, i) => (
+        <group key={w.id} position={w.pos}>
+          <SmoothWheel
+            isFront={w.front}
+            side={w.side}
+            rimColor={profile.livery.emissive}
+            isHeavy={isHeavy}
+            detailed={false}
+            spinRef={(node) => {
               wheelRefs.current[i] = node;
             }}
-            position={w.pos}
-            rotation={[0, 0, Math.PI / 2]}
-          >
-            <cylinderGeometry args={[radius, radius, width, 12]} />
-            <meshStandardMaterial color="#14171c" roughness={0.86} metalness={0.1} />
-          </mesh>
-        );
-      })}
+          />
+        </group>
+      ))}
 
       <sprite ref={spriteRef} position={[0, isHeavy ? 2.55 : 2.3, 0]} scale={[3.4, 0.85, 1]}>
         <spriteMaterial map={labelTex} transparent depthTest={false} />
