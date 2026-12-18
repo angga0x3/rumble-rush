@@ -406,7 +406,7 @@ export function GameHud() {
             <div
               className={`rounded-xl bg-[#0c141d]/80 backdrop-blur-md ${
                 showTouch
-                  ? "fixed top-16 right-4 w-40 px-3 py-2 sm:top-[68px] sm:right-6 sm:w-44"
+                  ? "fixed top-16 right-4 w-40 px-3 py-2 sm:top-[68px] sm:right-6 sm:w-44 [@media(max-height:520px)_and_(min-width:600px)]:top-[60px] [@media(max-height:520px)_and_(min-width:600px)]:right-[178px] [@media(max-height:520px)_and_(min-width:600px)]:w-40"
                   : "w-60 px-4 py-3"
               }`}
             >

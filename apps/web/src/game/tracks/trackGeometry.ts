@@ -223,7 +223,7 @@ export function buildCurvedRampMeshes(
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  const rampY = (t: number) => height * (0.35 * t + 0.65 * Math.pow(t, 1.55));
+  const rampY = (t: number) => height * (0.76 * t + 0.24 * t * t);
 
   // Top curved surface (t=0 at +hl entry -> t=1 at -hl launch lip)
   for (let i = 0; i <= zSegs; i++) {

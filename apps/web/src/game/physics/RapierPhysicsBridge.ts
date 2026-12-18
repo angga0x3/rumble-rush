@@ -15,6 +15,10 @@ import {
 } from "@rumble-rush/shared";
 import type { GeneratedTrack } from "@rumble-rush/game-logic";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
+import {
+  PLAYER_COLLIDER_BEVEL,
+  computeRampColliderSpec,
+} from "./rampColliderSpec";
 
 let rapierInitPromise: Promise<void> | null = null;
 
@@ -84,18 +88,19 @@ export class RapierPhysicsBridge {
     world.createCollider(groundCol, groundBody);
 
     for (const ramp of this.track.ramps) {
-      const slopeAngle = Math.atan2(ramp.height, ramp.length);
-      const slopeLen = Math.hypot(ramp.length, ramp.height);
+      const spec = computeRampColliderSpec(ramp);
       const rampBody = world.createRigidBody(
         RAPIER.RigidBodyDesc.fixed()
           .setTranslation(ramp.position[0], ramp.position[1], ramp.position[2])
           .setRotation(yawToQuat(ramp.yaw)),
       );
-      const qx = Math.sin(slopeAngle * 0.5);
-      const qw = Math.cos(slopeAngle * 0.5);
-      const rampCol = RAPIER.ColliderDesc.cuboid(ramp.width * 0.5, 0.22, slopeLen * 0.5)
-        .setTranslation(0, ramp.height * 0.5 - 0.16, 0)
-        .setRotation({ x: qx, y: 0, z: 0, w: qw })
+      const rampCol = RAPIER.ColliderDesc.cuboid(
+        spec.halfWidth,
+        spec.halfThickness,
+        spec.halfLength,
+      )
+        .setTranslation(0, spec.localOffsetY, spec.localOffsetZ)
+        .setRotation(spec.pitchQuat)
         .setFriction(0)
         .setRestitution(0);
       world.createCollider(rampCol, rampBody);
@@ -198,7 +203,14 @@ export class RapierPhysicsBridge {
     }
     const stats = getVehicleById(vehicleId);
     const isHeavy = vehicleId === "mk-07-titan";
-    const desc = RAPIER.ColliderDesc.cuboid(isHeavy ? 1.18 : 1.1, 0.56, 2.38)
+    const halfW = isHeavy ? 1.18 : 1.1;
+    // Rounded skid-bevel collider glides smoothly onto jump ramps and slides cleanly along barriers
+    const desc = RAPIER.ColliderDesc.roundCuboid(
+      halfW - PLAYER_COLLIDER_BEVEL,
+      0.56 - PLAYER_COLLIDER_BEVEL,
+      2.38 - PLAYER_COLLIDER_BEVEL,
+      PLAYER_COLLIDER_BEVEL,
+    )
       .setTranslation(0, 0.58, 0)
       .setFriction(0)
       .setRestitution(0.22)
@@ -256,11 +268,11 @@ export class RapierPhysicsBridge {
     const ray = this.ray;
     if (ray) {
       ray.origin.x = t.x;
-      ray.origin.y = t.y + 0.55;
+      ray.origin.y = t.y + 0.65;
       ray.origin.z = t.z;
       const hit = world.castRay(
         ray,
-        0.78,
+        1.15,
         true,
         RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
         undefined,
