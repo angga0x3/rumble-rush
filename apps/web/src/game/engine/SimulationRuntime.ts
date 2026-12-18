@@ -39,6 +39,7 @@ import {
   rankRacers,
   resolveVehiclePairCollision,
   rollPickupWeapon,
+  smoothControlAxis,
   stepHomingMissile,
   type ArcadeStepResult,
   type CollidableVehicle,
@@ -50,6 +51,12 @@ import {
   type TimedPose,
 } from "@rumble-rush/game-logic";
 import { inputManager } from "./InputManager";
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
 
 export interface MutablePickupState {
   id: string;
@@ -88,6 +95,8 @@ type DamageOutcome = "damaged" | "wrecked" | "blocked" | "ignored";
 export interface MutableVehicleRuntime {
   position: Vec3;
   yaw: number;
+  renderPosition: Vec3;
+  renderYaw: number;
   vx: number;
   vy: number;
   vz: number;
@@ -129,6 +138,10 @@ export interface MutableAiRacer {
   scaledStats: VehicleStats;
   position: Vec3;
   yaw: number;
+  prevPosition: Vec3;
+  prevYaw: number;
+  renderPosition: Vec3;
+  renderYaw: number;
   vx: number;
   vz: number;
   forwardSpeed: number;
@@ -321,6 +334,9 @@ export class SimulationRuntime {
   private pendingTeleport: { position: Vec3; yaw: number } | null = null;
   private hudAccumulator = 0;
   private lastForwardSpeed = 0;
+  private smoothedSteering = 0;
+  private smoothedThrottle = 0;
+  private smoothedYawVelocity = 0;
   private wasGrounded = true;
   private lastVy = 0;
   private wrongWayTimer = 0;
@@ -374,6 +390,8 @@ export class SimulationRuntime {
     this.vehicle = {
       position: [...spawn.position] as Vec3,
       yaw: spawn.yaw,
+      renderPosition: [...spawn.position] as Vec3,
+      renderYaw: spawn.yaw,
       vx: 0,
       vy: 0,
       vz: 0,
@@ -501,6 +519,10 @@ export class SimulationRuntime {
         scaledStats: { ...stats },
         position: [slot.position[0], 0.04, slot.position[2]],
         yaw: slot.yaw,
+        prevPosition: [slot.position[0], 0.04, slot.position[2]],
+        prevYaw: slot.yaw,
+        renderPosition: [slot.position[0], 0.04, slot.position[2]],
+        renderYaw: slot.yaw,
         vx: 0,
         vz: 0,
         forwardSpeed: 0,
@@ -803,6 +825,11 @@ export class SimulationRuntime {
     this.pendingTeleport = transform;
     this.vehicle.position = [...transform.position] as Vec3;
     this.vehicle.yaw = transform.yaw;
+    this.vehicle.renderPosition = [...transform.position] as Vec3;
+    this.vehicle.renderYaw = transform.yaw;
+    this.smoothedSteering = 0;
+    this.smoothedThrottle = 0;
+    this.smoothedYawVelocity = 0;
     this.vehicle.vx = 0;
     this.vehicle.vy = 0;
     this.vehicle.vz = 0;
@@ -1187,6 +1214,11 @@ export class SimulationRuntime {
     }
 
     for (const ai of this.opponents) {
+      ai.prevPosition[0] = ai.position[0];
+      ai.prevPosition[1] = ai.position[1];
+      ai.prevPosition[2] = ai.position[2];
+      ai.prevYaw = ai.yaw;
+
       if (ai.invulnerableTimer > 0) ai.invulnerableTimer = Math.max(0, ai.invulnerableTimer - dt);
       if (ai.damageCooldown > 0) ai.damageCooldown = Math.max(0, ai.damageCooldown - dt);
 
@@ -1205,6 +1237,10 @@ export class SimulationRuntime {
           ai.position[0] = cp.position[0] + rx * offset;
           ai.position[2] = cp.position[2] + rz * offset;
           ai.yaw = cp.yaw;
+          ai.prevPosition[0] = ai.position[0];
+          ai.prevPosition[1] = ai.position[1];
+          ai.prevPosition[2] = ai.position[2];
+          ai.prevYaw = ai.yaw;
           ai.vx = 0;
           ai.vz = 0;
           ai.forwardSpeed = 0;
@@ -1920,6 +1956,24 @@ export class SimulationRuntime {
       ? rawInput
       : { throttle: 0, steering: 0, drift: false, boost: false, lookBack: false };
 
+    // Progressive steering & throttle ramping makes touch buttons & keyboard feel buttery-smooth
+    this.smoothedSteering = smoothControlAxis(this.smoothedSteering, activeInput.steering, safeDt, {
+      riseRate: 6.4,
+      returnRate: 10.5,
+      reverseRate: 13.0,
+    });
+    this.smoothedThrottle = smoothControlAxis(this.smoothedThrottle, activeInput.throttle, safeDt, {
+      riseRate: 4.8,
+      returnRate: 7.5,
+      reverseRate: 9.5,
+    });
+
+    const smoothInput = {
+      ...activeInput,
+      steering: this.smoothedSteering,
+      throttle: this.smoothedThrottle,
+    };
+
     const revvingInCountdown = this.phase === "countdown" && rawInput.throttle > 0.2;
 
     const result = computeArcadeVehicleStep({
@@ -1932,10 +1986,15 @@ export class SimulationRuntime {
       miniTurboRemaining: this.vehicle.miniTurboRemaining,
       padBoostRemaining: this.vehicle.padBoostRemaining,
       isGrounded: body.isGrounded,
-      input: activeInput,
+      input: smoothInput,
       stats: this.stats,
       dt: safeDt,
     });
+
+    // Smooth angular yaw inertia prevents abrupt robotic snapping when tapping steer
+    const yawLambda = Math.abs(result.yawVelocity) < 0.05 ? 16.0 : 13.5;
+    this.smoothedYawVelocity +=
+      (result.yawVelocity - this.smoothedYawVelocity) * (1 - Math.exp(-yawLambda * safeDt));
 
     if (body.isGrounded && !this.wasGrounded && this.lastVy < -7.5) {
       const impact = Math.min(1, Math.abs(this.lastVy) / 22);
@@ -1989,18 +2048,18 @@ export class SimulationRuntime {
       this.pendingReconcile = null;
     }
 
-    const targetDriftDir = this.vehicle.isDrifting ? Math.sign(activeInput.steering) : 0;
+    const targetDriftDir = this.vehicle.isDrifting ? Math.sign(this.smoothedSteering) : 0;
     this.vehicle.driftDirection +=
       (targetDriftDir - this.vehicle.driftDirection) * (1 - Math.exp(-7 * safeDt));
     this.vehicle.landingImpulse *= Math.exp(-9 * safeDt);
 
     const steerTarget =
-      -(this.phase === "countdown" ? rawInput.steering : activeInput.steering) * 0.45;
+      -(this.phase === "countdown" ? rawInput.steering : this.smoothedSteering) * 0.45;
     this.vehicle.steerVisual += (steerTarget - this.vehicle.steerVisual) * (1 - Math.exp(-15 * safeDt));
     this.vehicle.wheelSpinRad += (result.forwardSpeed / WHEEL_RADIUS_M) * safeDt;
 
     const speedRatio = Math.min(Math.abs(result.forwardSpeed) / this.stats.topSpeedMs, 1.35);
-    const rollTarget = activeInput.steering * (this.vehicle.isDrifting ? 0.12 : 0.068) * speedRatio;
+    const rollTarget = this.smoothedSteering * (this.vehicle.isDrifting ? 0.12 : 0.068) * speedRatio;
     this.vehicle.bodyRollRad += (rollTarget - this.vehicle.bodyRollRad) * (1 - Math.exp(-10 * safeDt));
 
     const accel = (result.forwardSpeed - this.lastForwardSpeed) / safeDt;
@@ -2078,9 +2137,34 @@ export class SimulationRuntime {
       ...result,
       vx: this.vehicle.vx,
       vz: this.vehicle.vz,
+      yawVelocity: this.smoothedYawVelocity,
       correctedX: collisionPos ? collisionPos.x : null,
       correctedZ: collisionPos ? collisionPos.z : null,
     };
+  }
+
+  /**
+   * Computes sub-step interpolated render poses (`alpha in [0, 1]`) for the player
+   * and all offline AI rivals so 60 Hz physics displays silk-smooth on 90/120/144 Hz screens.
+   */
+  public updateRenderInterpolation(
+    alpha: number,
+    prevPlayer: { x: number; y: number; z: number; yaw: number },
+    currPlayer: { x: number; y: number; z: number; yaw: number },
+  ): void {
+    const t = Math.max(0, Math.min(1, alpha));
+    this.vehicle.renderPosition[0] = prevPlayer.x + (currPlayer.x - prevPlayer.x) * t;
+    this.vehicle.renderPosition[1] = prevPlayer.y + (currPlayer.y - prevPlayer.y) * t;
+    this.vehicle.renderPosition[2] = prevPlayer.z + (currPlayer.z - prevPlayer.z) * t;
+    this.vehicle.renderYaw = lerpAngle(prevPlayer.yaw, currPlayer.yaw, t);
+
+    for (let i = 0; i < this.opponents.length; i++) {
+      const ai = this.opponents[i]!;
+      ai.renderPosition[0] = ai.prevPosition[0] + (ai.position[0] - ai.prevPosition[0]) * t;
+      ai.renderPosition[1] = ai.prevPosition[1] + (ai.position[1] - ai.prevPosition[1]) * t;
+      ai.renderPosition[2] = ai.prevPosition[2] + (ai.position[2] - ai.prevPosition[2]) * t;
+      ai.renderYaw = lerpAngle(ai.prevYaw, ai.yaw, t);
+    }
   }
 
   public getLatestInputMessage(): PlayerInputMessage {
@@ -2089,8 +2173,8 @@ export class SimulationRuntime {
       type: "PLAYER_INPUT",
       sequence: this.inputSequence,
       tick: this.tick,
-      throttle: input.throttle,
-      steering: input.steering,
+      throttle: this.smoothedThrottle,
+      steering: this.smoothedSteering,
       brake: input.throttle < 0,
       boost: input.boost,
       drift: input.drift,

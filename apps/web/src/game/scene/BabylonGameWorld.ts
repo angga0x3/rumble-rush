@@ -408,11 +408,15 @@ export class BabylonGameWorld {
     this.physics.update(deltaSec);
     this.physics.updateDebugWireframe(this.scene, store.showPhysicsDebug);
 
-    // 2. Sync player vehicle visuals
+    // 2. Sync player vehicle visuals from sub-step interpolated render pose
     const veh = simulationRuntime.vehicle;
     const isWrecked = veh.wreckTimer > 0;
-    this.playerRig.root.position.set(veh.position[0], veh.position[1], veh.position[2]);
-    this.playerRig.root.rotation.set(0, veh.yaw, 0);
+    this.playerRig.root.position.set(
+      veh.renderPosition[0],
+      veh.renderPosition[1],
+      veh.renderPosition[2],
+    );
+    this.playerRig.root.rotation.set(0, veh.renderYaw, 0);
 
     const airPitch = veh.isGrounded ? 0 : Math.max(-0.26, Math.min(0.28, veh.vy * 0.025));
     const landingDip = -veh.landingImpulse * 0.14;
@@ -461,7 +465,7 @@ export class BabylonGameWorld {
     this.playerRig.brakeMat.emissiveColor.set(braking ? 1.8 : 0.95, braking ? 0.16 : 0.1, braking ? 0.28 : 0.18);
 
     // 3. Move following directional sun shadow frustum smoothly over player car
-    this.sunLight.position.set(veh.position[0] + 36, 52, veh.position[2] - 90);
+    this.sunLight.position.set(veh.renderPosition[0] + 36, 52, veh.renderPosition[2] - 90);
 
     // 4. Update camera BEFORE billboards/shields/VFX so basis vectors are fresh this frame
     this.cameraRig.update(deltaSec, this.elapsedSeconds);
@@ -483,8 +487,8 @@ export class BabylonGameWorld {
         continue;
       }
       rig.setVisible(true);
-      rig.root.position.set(ai.position[0], ai.position[1], ai.position[2]);
-      rig.root.rotation.set(0, ai.yaw, 0);
+      rig.root.position.set(ai.renderPosition[0], ai.renderPosition[1], ai.renderPosition[2]);
+      rig.root.rotation.set(0, ai.renderYaw, 0);
 
       const aiWrecked = ai.wreckTimer > 0;
       rig.chassisPivot.position.y = aiWrecked ? -0.06 : 0;
@@ -517,7 +521,10 @@ export class BabylonGameWorld {
       rig.shield?.update(ai.shieldTimer, ai.shieldFlashTimer, this.elapsedSeconds, camPos);
 
       if (rig.nameplate) {
-        const dist = Math.hypot(ai.position[0] - veh.position[0], ai.position[2] - veh.position[2]);
+        const dist = Math.hypot(
+          ai.renderPosition[0] - veh.renderPosition[0],
+          ai.renderPosition[2] - veh.renderPosition[2],
+        );
         rig.nameplate.isVisible = !aiWrecked && dist > 4 && dist < 85;
       }
     }
@@ -570,7 +577,7 @@ export class BabylonGameWorld {
       }
 
       if (entry.rig.nameplate) {
-        const dist = Math.hypot(pose.x - veh.position[0], pose.z - veh.position[2]);
+        const dist = Math.hypot(pose.x - veh.renderPosition[0], pose.z - veh.renderPosition[2]);
         entry.rig.nameplate.isVisible = !pose.isWrecked && dist > 3 && dist < 110;
       }
     }

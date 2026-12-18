@@ -61,6 +61,8 @@ export class RapierPhysicsBridge {
   private readonly boostPadHandles = new Map<number, string>();
 
   private accumulator = 0;
+  private readonly prevPose = { x: 0, y: 0, z: 0, yaw: 0 };
+  private readonly currPose = { x: 0, y: 0, z: 0, yaw: 0 };
   private currentVehicleId: VehicleId;
   private debugMesh: LinesMesh | null = null;
   private disposed = false;
@@ -176,6 +178,15 @@ export class RapierPhysicsBridge {
       .setCcdEnabled(true);
     this.playerBody = world.createRigidBody(playerDesc);
     this.attachPlayerCollider(this.currentVehicleId);
+    this.prevPose.x = spawn.position[0];
+    this.prevPose.y = spawn.position[1];
+    this.prevPose.z = spawn.position[2];
+    this.prevPose.yaw = spawn.yaw;
+    this.currPose.x = spawn.position[0];
+    this.currPose.y = spawn.position[1];
+    this.currPose.z = spawn.position[2];
+    this.currPose.yaw = spawn.yaw;
+    simulationRuntime.updateRenderInterpolation(1, this.prevPose, this.currPose);
 
     // 5. Kinematic AI sensor bodies (for PHY debug wireframe visibility)
     this.aiBodies = AI_ROSTER.map((profile) => {
@@ -226,7 +237,8 @@ export class RapierPhysicsBridge {
   }
 
   /**
-   * Advances the fixed-timestep 60 Hz Rapier + SimulationRuntime lockstep.
+   * Advances the fixed-timestep 60 Hz Rapier + SimulationRuntime lockstep and
+   * updates sub-step render interpolation poses for high-refresh (90/120Hz) displays.
    */
   public update(deltaSeconds: number): void {
     const world = this.world;
@@ -234,7 +246,11 @@ export class RapierPhysicsBridge {
     const queue = this.eventQueue;
     if (!world || !body || !queue) return;
 
-    this.accumulator = Math.min(this.accumulator + Math.min(deltaSeconds, 0.1), PHYSICS_CONFIG.fixedTimeStep * 4);
+    this.applyPendingTeleport(body);
+    this.accumulator = Math.min(
+      this.accumulator + Math.min(deltaSeconds, 0.1),
+      PHYSICS_CONFIG.fixedTimeStep * 4,
+    );
 
     let subSteps = 0;
     while (this.accumulator >= PHYSICS_CONFIG.fixedTimeStep && subSteps < 4) {
@@ -242,6 +258,33 @@ export class RapierPhysicsBridge {
       this.accumulator -= PHYSICS_CONFIG.fixedTimeStep;
       subSteps++;
     }
+
+    // Consume any teleport queued by the final physics substep (e.g. post-wreck respawn)
+    this.applyPendingTeleport(body);
+
+    const alpha = this.accumulator / PHYSICS_CONFIG.fixedTimeStep;
+    simulationRuntime.updateRenderInterpolation(alpha, this.prevPose, this.currPose);
+  }
+
+  private applyPendingTeleport(body: RAPIER.RigidBody): boolean {
+    const teleport = simulationRuntime.consumeTeleport();
+    if (!teleport) return false;
+    body.setTranslation(
+      { x: teleport.position[0], y: teleport.position[1], z: teleport.position[2] },
+      true,
+    );
+    body.setRotation(yawToQuat(teleport.yaw), true);
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.prevPose.x = teleport.position[0];
+    this.prevPose.y = teleport.position[1];
+    this.prevPose.z = teleport.position[2];
+    this.prevPose.yaw = teleport.yaw;
+    this.currPose.x = teleport.position[0];
+    this.currPose.y = teleport.position[1];
+    this.currPose.z = teleport.position[2];
+    this.currPose.yaw = teleport.yaw;
+    return true;
   }
 
   private stepSingle(
@@ -249,15 +292,12 @@ export class RapierPhysicsBridge {
     body: RAPIER.RigidBody,
     queue: RAPIER.EventQueue,
   ): void {
-    const teleport = simulationRuntime.consumeTeleport();
-    if (teleport) {
-      body.setTranslation(
-        { x: teleport.position[0], y: teleport.position[1], z: teleport.position[2] },
-        true,
-      );
-      body.setRotation(yawToQuat(teleport.yaw), true);
-      body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    const teleported = this.applyPendingTeleport(body);
+    if (!teleported) {
+      this.prevPose.x = this.currPose.x;
+      this.prevPose.y = this.currPose.y;
+      this.prevPose.z = this.currPose.z;
+      this.prevPose.yaw = this.currPose.yaw;
     }
 
     const t = body.translation();
@@ -318,6 +358,24 @@ export class RapierPhysicsBridge {
     }
 
     world.step(queue);
+
+    // Capture post-step pose so render interpolation spans [prevPose -> currPose] with zero tick lag
+    const postT = body.translation();
+    const postYaw = quatToYaw(body.rotation());
+    this.currPose.x = postT.x;
+    this.currPose.y = postT.y;
+    this.currPose.z = postT.z;
+    this.currPose.yaw = postYaw;
+    if (teleported) {
+      this.prevPose.x = postT.x;
+      this.prevPose.y = postT.y;
+      this.prevPose.z = postT.z;
+      this.prevPose.yaw = postYaw;
+    }
+    simulationRuntime.vehicle.position[0] = postT.x;
+    simulationRuntime.vehicle.position[1] = postT.y;
+    simulationRuntime.vehicle.position[2] = postT.z;
+    simulationRuntime.vehicle.yaw = postYaw;
 
     // Process wall impacts & sensor crossings
     const playerHandle = this.playerCollider?.handle;

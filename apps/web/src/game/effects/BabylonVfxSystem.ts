@@ -466,11 +466,12 @@ export class BabylonVfxSystem {
     const phase = simulationRuntime.phase;
 
     if (phase === "racing" || phase === "finished") {
-      const [vx, vy, vz] = veh.position;
-      const rightX = Math.cos(veh.yaw);
-      const rightZ = -Math.sin(veh.yaw);
-      const backX = Math.sin(veh.yaw);
-      const backZ = Math.cos(veh.yaw);
+      const [vx, vy, vz] = veh.renderPosition;
+      const yaw = veh.renderYaw;
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const backX = Math.sin(yaw);
+      const backZ = Math.cos(yaw);
 
       // 1. Drift tire smoke, mini-turbo sparks, & feathered rubber skid marks
       if (veh.isGrounded && veh.isDrifting && Math.abs(veh.forwardSpeed) > 10) {

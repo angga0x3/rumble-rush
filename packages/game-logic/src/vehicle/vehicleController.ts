@@ -69,11 +69,37 @@ export function sanitizeControlInput(input: ControlInput): Required<ControlInput
 }
 
 /**
+ * Smoothly ramps a control axis (steering or throttle) with asymmetric rise,
+ * fast counter-steer reversal, and crisp return-to-center so digital touch/keyboard
+ * taps feel fluid and analog-like without sluggishness.
+ */
+export function smoothControlAxis(
+  current: number,
+  target: number,
+  dt: number,
+  opts: { riseRate: number; returnRate: number; reverseRate?: number },
+): number {
+  const diff = target - current;
+  if (Math.abs(diff) < 1e-4) return target;
+  const isReturning = Math.abs(target) < 0.01;
+  const isReversing = target !== 0 && current !== 0 && Math.sign(target) !== Math.sign(current);
+  const rate = isReversing
+    ? (opts.reverseRate ?? opts.returnRate * 1.35)
+    : isReturning
+      ? opts.returnRate
+      : opts.riseRate;
+  const maxDelta = rate * dt;
+  if (Math.abs(diff) <= maxDelta) return target;
+  return current + Math.sign(diff) * maxDelta;
+}
+
+/**
  * Pure arcade vehicle handling solver shared between client prediction (Rapier body)
- * and future authoritative Colyseus server simulation.
+ * and authoritative Colyseus server simulation.
  *
- * Includes 2-tier drift mini-turbo charge (Amber -> Cyan) and boost pad surge.
- * Uses Three.js right-handed Y-up convention where yaw = 0 faces -Z.
+ * Features a progressive torque acceleration curve, smooth speed-stabilized steering,
+ * 2-tier drift mini-turbo charge (Amber -> Cyan), and boost pad surge.
+ * Uses right-handed Y-up convention where yaw = 0 faces -Z.
  */
 export function computeArcadeVehicleStep(params: ArcadeStepInput): ArcadeStepResult {
   const { vx, vy, vz, yaw, isGrounded, stats, dt } = params;
@@ -150,7 +176,13 @@ export function computeArcadeVehicleStep(params: ArcadeStepInput): ArcadeStepRes
       }
     } else if (input.throttle > 0.01) {
       if (forwardSpeed < maxSpeed) {
-        forwardSpeed = Math.min(maxSpeed, forwardSpeed + input.throttle * stats.acceleration * dt);
+        // Progressive arcade torque curve: smooth strong pull off the line, creamy taper near top speed
+        const speedRatio = clamp(forwardSpeed / Math.max(1, maxSpeed), 0, 1);
+        const torqueCurve = 1.06 - 0.48 * speedRatio * speedRatio;
+        forwardSpeed = Math.min(
+          maxSpeed,
+          forwardSpeed + input.throttle * stats.acceleration * torqueCurve * dt,
+        );
       } else {
         // Smooth bleed-off when transitioning down from nitro/pad top speed
         forwardSpeed = Math.max(maxSpeed, forwardSpeed - stats.coastDeceleration * 1.6 * dt);
@@ -165,7 +197,9 @@ export function computeArcadeVehicleStep(params: ArcadeStepInput): ArcadeStepRes
         );
       }
     } else {
-      const drag = stats.coastDeceleration * dt;
+      // Smooth aerodynamic + rolling resistance deceleration when coasting
+      const coastRate = stats.coastDeceleration * (0.72 + 0.38 * clamp(Math.abs(forwardSpeed) / stats.topSpeedMs, 0, 1));
+      const drag = coastRate * dt;
       if (Math.abs(forwardSpeed) <= drag) {
         forwardSpeed = 0;
       } else {
@@ -186,16 +220,21 @@ export function computeArcadeVehicleStep(params: ArcadeStepInput): ArcadeStepRes
     lateralSpeed *= Math.exp(-0.75 * dt);
   }
 
-  // Speed-sensitive steering (scales smoothly from standstill, trims gently at top speed)
+  // Progressive non-linear steering curve: gentle precision for small corrections, full bite when held
+  const absSteer = Math.abs(input.steering);
+  const curvedSteer = Math.sign(input.steering) * (0.52 * absSteer + 0.48 * absSteer * absSteer);
+
+  // Speed-sensitive steering (smooth curve from standstill, rock-steady high-speed stability)
   const absSpeed = Math.abs(forwardSpeed);
-  const speedFactor = clamp(absSpeed / 9.5, 0, 1);
-  const highSpeedTrim = 1 - clamp((absSpeed - 32) / 88, 0, 0.28);
+  const speedNorm = clamp(absSpeed / 11.5, 0, 1);
+  const speedFactor = speedNorm * speedNorm * (3 - 2 * speedNorm);
+  const highSpeedTrim = 1 - clamp((absSpeed - 28) / 86, 0, 0.34);
   const reverseSign = forwardSpeed >= -0.5 ? 1 : -1;
   const driftMult = isDrifting ? stats.driftSteerMultiplier : 1;
   const airMult = isGrounded ? 1 : 0.32;
 
   const yawVelocity =
-    -input.steering *
+    -curvedSteer *
     stats.maxSteerRate *
     speedFactor *
     highSpeedTrim *

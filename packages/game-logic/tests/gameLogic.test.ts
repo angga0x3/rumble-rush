@@ -34,6 +34,7 @@ import {
   resolveVehiclePairCollision,
   rollPickupWeapon,
   sanitizeControlInput,
+  smoothControlAxis,
   stepHomingMissile,
 } from "../src";
 
@@ -255,6 +256,85 @@ describe("arcade vehicle controller", () => {
       dt: 1 / 60,
     });
     expect(res.yawVelocity).toBeLessThan(0);
+  });
+
+  it("ramps steering and throttle smoothly with fast counter-steer and crisp centering", () => {
+    const dt = 1 / 60;
+    const opts = { riseRate: 6.4, returnRate: 10.5, reverseRate: 13.0 };
+
+    // Turning in from 0 -> 1 ramps progressively rather than snapping instantly
+    const rise1 = smoothControlAxis(0, 1, dt, opts);
+    expect(rise1).toBeGreaterThan(0);
+    expect(rise1).toBeLessThan(0.2);
+
+    // Returning to center (1 -> 0) moves faster per tick than initial turn-in
+    const retDelta = 1 - smoothControlAxis(1, 0, dt, opts);
+    expect(retDelta).toBeGreaterThan(rise1);
+
+    // Counter-steering (+0.8 -> -1) moves faster per tick than return-to-center
+    const revDelta = 0.8 - smoothControlAxis(0.8, -1, dt, opts);
+    expect(revDelta).toBeGreaterThan(retDelta);
+
+    // Clean snap when close to target with zero overshoot
+    expect(smoothControlAxis(0.98, 1, dt, opts)).toBe(1);
+    expect(smoothControlAxis(0.05, 0, dt, opts)).toBe(0);
+  });
+
+  it("applies progressive non-linear steering and smooth torque taper near top speed", () => {
+    const halfSteer = computeArcadeVehicleStep({
+      vx: 0,
+      vy: 0,
+      vz: -25,
+      yaw: 0,
+      boost: 100,
+      isGrounded: true,
+      input: { throttle: 1, steering: 0.5, drift: false, boost: false },
+      stats: DEFAULT_TEST_VEHICLE,
+      dt: 1 / 60,
+    });
+    const fullSteer = computeArcadeVehicleStep({
+      vx: 0,
+      vy: 0,
+      vz: -25,
+      yaw: 0,
+      boost: 100,
+      isGrounded: true,
+      input: { throttle: 1, steering: 1, drift: false, boost: false },
+      stats: DEFAULT_TEST_VEHICLE,
+      dt: 1 / 60,
+    });
+    // Non-linear steering curve provides finer precision near center while keeping full bite at lock
+    expect(Math.abs(halfSteer.yawVelocity)).toBeLessThan(Math.abs(fullSteer.yawVelocity) * 0.5);
+    expect(Math.abs(halfSteer.yawVelocity)).toBeGreaterThan(Math.abs(fullSteer.yawVelocity) * 0.3);
+
+    // Progressive torque: stronger pull off the line, smooth taper near top speed
+    const lowSpeedStep = computeArcadeVehicleStep({
+      vx: 0,
+      vy: 0,
+      vz: -5,
+      yaw: 0,
+      boost: 100,
+      isGrounded: true,
+      input: { throttle: 1, steering: 0, drift: false, boost: false },
+      stats: DEFAULT_TEST_VEHICLE,
+      dt: 1 / 60,
+    });
+    const highSpeedStart = DEFAULT_TEST_VEHICLE.topSpeedMs - 4;
+    const highSpeedStep = computeArcadeVehicleStep({
+      vx: 0,
+      vy: 0,
+      vz: -highSpeedStart,
+      yaw: 0,
+      boost: 100,
+      isGrounded: true,
+      input: { throttle: 1, steering: 0, drift: false, boost: false },
+      stats: DEFAULT_TEST_VEHICLE,
+      dt: 1 / 60,
+    });
+    const lowAccel = lowSpeedStep.forwardSpeed - 5;
+    const highAccel = highSpeedStep.forwardSpeed - highSpeedStart;
+    expect(highAccel).toBeGreaterThan(0);
+    expect(lowAccel).toBeGreaterThan(highAccel);
   });
 
   it("maps forward speed to 6-speed arcade gears", () => {

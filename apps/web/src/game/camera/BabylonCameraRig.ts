@@ -23,6 +23,8 @@ export class BabylonCameraRig {
   private readonly desiredLook = new Vector3();
   private readonly currentLook = new Vector3(0, 1.5, 0);
   private currentFovDeg = 44;
+  private smoothedLateralLead = 0;
+  private smoothedDriftSwing = 0;
 
   constructor(private readonly scene: Scene, private readonly engine: Engine) {
     this.camera = new FreeCamera("rumbleMainCamera", new Vector3(5, 2.2, 16), scene);
@@ -37,12 +39,13 @@ export class BabylonCameraRig {
     const { phase: rawPhase, cameraMode } = useGameStore.getState();
     const phase = rawPhase === "lobby" ? "menu" : rawPhase;
     const veh = simulationRuntime.vehicle;
-    const [vx, vy, vz] = veh.position;
+    const [vx, vy, vz] = veh.renderPosition;
+    const yaw = veh.renderYaw;
 
-    const forwardX = -Math.sin(veh.yaw);
-    const forwardZ = -Math.cos(veh.yaw);
-    const rightX = Math.cos(veh.yaw);
-    const rightZ = -Math.sin(veh.yaw);
+    const forwardX = -Math.sin(yaw);
+    const forwardZ = -Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
 
     const w = this.engine.getRenderWidth() || 1280;
     const h = this.engine.getRenderHeight() || 720;
@@ -50,6 +53,8 @@ export class BabylonCameraRig {
     const isPortrait = aspect < 0.9;
 
     if (phase === "menu") {
+      this.smoothedLateralLead = 0;
+      this.smoothedDriftSwing = 0;
       const t = elapsedSeconds * 0.24;
       const sway = Math.sin(t) * 0.42;
       const angle = 0.78 + sway;
@@ -72,6 +77,8 @@ export class BabylonCameraRig {
         this.desiredLook.set(vx + camLeftX * 1.9, vy + 0.85, vz + camLeftZ * 1.9);
       }
     } else if (phase === "countdown") {
+      this.smoothedLateralLead = 0;
+      this.smoothedDriftSwing = 0;
       const progress = 1 - Math.max(0, Math.min(1, simulationRuntime.countdownRemaining / 3));
       const eased = 1 - Math.pow(1 - progress, 3);
       const startAngle = Math.PI * 0.52;
@@ -89,6 +96,8 @@ export class BabylonCameraRig {
       );
       this.desiredLook.set(vx + forwardX * (8 * eased), vy + 1.25, vz + forwardZ * (8 * eased));
     } else if (phase === "finished") {
+      this.smoothedLateralLead = 0;
+      this.smoothedDriftSwing = 0;
       const t = elapsedSeconds * 0.55;
       const radius = 10.5;
       this.desiredPos.set(
@@ -105,8 +114,13 @@ export class BabylonCameraRig {
       const dist = profile.distance + portraitPull + speedPullback;
 
       const dirSign = veh.lookBack ? -1 : 1;
-      const driftSwing = veh.lookBack || cameraMode === "hood" ? 0 : -veh.driftDirection * 2.15;
-      const lateralLead = veh.lookBack ? 0 : -veh.steerVisual * (cameraMode === "hood" ? 1.1 : 3.0);
+      const targetDriftSwing = veh.lookBack || cameraMode === "hood" ? 0 : -veh.driftDirection * 2.15;
+      const targetLateralLead = veh.lookBack ? 0 : -veh.steerVisual * (cameraMode === "hood" ? 1.1 : 3.0);
+      const swayAlpha = veh.lookBack ? 1 : 1 - Math.exp(-9.5 * dt);
+      this.smoothedDriftSwing += (targetDriftSwing - this.smoothedDriftSwing) * swayAlpha;
+      this.smoothedLateralLead += (targetLateralLead - this.smoothedLateralLead) * swayAlpha;
+      const driftSwing = this.smoothedDriftSwing;
+      const lateralLead = this.smoothedLateralLead;
       const landingDip = -veh.landingImpulse * 0.42;
 
       const shake = simulationRuntime.cameraShake;
