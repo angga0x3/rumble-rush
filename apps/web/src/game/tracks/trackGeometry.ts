@@ -1,4 +1,11 @@
-import * as THREE from "three";
+import {
+  Curve3,
+  Mesh,
+  MeshBuilder,
+  Vector3,
+  VertexData,
+  type Scene,
+} from "@babylonjs/core";
 import {
   distanceToTrackCenterline,
   type GeneratedTrack,
@@ -13,6 +20,12 @@ export interface VisualTrackSample {
   distance: number;
 }
 
+export interface ProfilePoint {
+  offset: number;
+  y: number;
+  u: number;
+}
+
 function catmull(p0: number, p1: number, p2: number, p3: number, t: number): number {
   const t2 = t * t;
   const t3 = t2 * t;
@@ -23,6 +36,49 @@ function catmull(p0: number, p1: number, p2: number, p3: number, t: number): num
       (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
       (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
   );
+}
+
+function smoothstep(x: number, min: number, max: number): number {
+  if (x <= min) return 0;
+  if (x >= max) return 1;
+  const t = (x - min) / (max - min);
+  return t * t * (3 - 2 * t);
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/**
+ * Helper building a smooth-shaded Babylon Mesh from outward-CCW custom vertex buffers.
+ * Babylon.js uses CW front-face winding even when `scene.useRightHandedSystem = true`,
+ * so triangles are flipped `(i0, i1, i2) -> (i0, i2, i1)` and paired with default
+ * `VertexData.ComputeNormals` to yield exact outward front-facing normals on every mesh.
+ */
+export function createSmoothMesh(
+  name: string,
+  positions: Float32Array | number[],
+  indices: number[] | Uint32Array,
+  uvs: Float32Array | number[],
+  scene: Scene,
+): Mesh {
+  const cwIndices = new Uint32Array(indices.length);
+  for (let i = 0; i < indices.length; i += 3) {
+    cwIndices[i] = indices[i]!;
+    cwIndices[i + 1] = indices[i + 2]!;
+    cwIndices[i + 2] = indices[i + 1]!;
+  }
+  const normals = new Float32Array(positions.length);
+  VertexData.ComputeNormals(positions, cwIndices, normals);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.indices = cwIndices;
+  vd.normals = normals;
+  vd.uvs = uvs;
+  const mesh = new Mesh(name, scene);
+  vd.applyToMesh(mesh, false);
+  mesh.isPickable = false;
+  return mesh;
 }
 
 /**
@@ -75,7 +131,6 @@ export function buildSmoothVisualSamples(
       distance: accumDist,
     };
   }
-  // Normalize distances cleanly to exact totalLength for seamless UV wrap
   const lastStep = Math.hypot(pts[0]![0] - pts[count - 1]![0], pts[0]![1] - pts[count - 1]![1]);
   const full = accumDist + lastStep || totalLength;
   const scale = totalLength / full;
@@ -85,23 +140,19 @@ export function buildSmoothVisualSamples(
   return out;
 }
 
-export interface ProfilePoint {
-  offset: number;
-  y: number;
-  u: number;
-}
-
 /**
- * Sweeps an arbitrary smooth 2D cross-section profile around the closed visual track loop.
- * Uses outward CCW winding and shared vertices along stations for continuous smooth shading.
+ * Sweeps an arbitrary smooth 2D cross-section profile around the closed visual track loop
+ * with outward CCW right-handed winding and continuous vertex normals.
  */
 export function buildClosedProfileRibbon(
+  name: string,
   samples: readonly VisualTrackSample[],
   totalLength: number,
   profile: readonly ProfilePoint[],
   vTileMeters: number,
+  scene: Scene,
   flipWinding = false,
-): THREE.BufferGeometry {
+): Mesh {
   const n = samples.length;
   const pCount = profile.length;
   const positions = new Float32Array((n + 1) * pCount * 3);
@@ -139,119 +190,130 @@ export function buildClosedProfileRibbon(
     }
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  return createSmoothMesh(name, positions, indices, uvs, scene);
 }
 
 /**
- * Builds a smooth concave launch-curve jump ramp with rounded side bumpers
+ * Builds a smooth concave launch-curve jump ramp deck + glowing curved side rail tubes
  * aligned closely to the underlying Rapier ramp collider slope.
  */
-export function buildCurvedRampGeometry(
+export function buildCurvedRampMeshes(
+  name: string,
   width: number,
   length: number,
   height: number,
-): { deck: THREE.BufferGeometry; sideRails: THREE.BufferGeometry } {
+  scene: Scene,
+): { deck: Mesh; rails: Mesh } {
   const hw = width * 0.5;
   const hl = length * 0.5;
-  const segs = 16;
+  const zSegs = 16;
+  // Cross-section across width with beveled shoulders
+  const xCols = [
+    { x: -hw, dy: -0.05, u: 0 },
+    { x: -hw + 0.14, dy: 0, u: 0.04 },
+    { x: 0, dy: 0.02, u: 0.5 },
+    { x: hw - 0.14, dy: 0, u: 0.96 },
+    { x: hw, dy: -0.05, u: 1 },
+  ];
+  const cols = xCols.length;
+  const topVerts = (zSegs + 1) * cols;
 
-  // Extrude smooth curved side profile along width
-  const shape = new THREE.Shape();
-  shape.moveTo(-hl, 0);
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs; // 0 entry (+Z) -> 1 launch lip (-Z)
-    const x = -hl + t * length;
-    const y = height * (0.35 * t + 0.65 * Math.pow(t, 1.55));
-    shape.lineTo(x, y);
-  }
-  shape.lineTo(hl, 0);
-  shape.closePath();
+  // Top deck + side skirts + back face
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
 
-  const deck = new THREE.ExtrudeGeometry(shape, {
-    depth: width,
-    bevelEnabled: true,
-    bevelThickness: 0.08,
-    bevelSize: 0.06,
-    bevelSegments: 3,
-    curveSegments: 8,
-  });
-  // Rotate so x (+hl) maps to -Z (launch lip) and width centers on X
-  deck.translate(0, 0, -hw);
-  deck.rotateY(Math.PI / 2);
+  const rampY = (t: number) => height * (0.35 * t + 0.65 * Math.pow(t, 1.55));
 
-  // Clean planar UVs mapped across deck width (U) and launch length (V)
-  const pos = deck.attributes.position as THREE.BufferAttribute;
-  const uv = deck.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    uv.setXY(i, (x + hw) / width, (hl - z) / length);
-  }
-  uv.needsUpdate = true;
-  deck.computeVertexNormals();
-
-  // Glowing curved left & right launch rail tubes
-  const buildRail = (side: -1 | 1) => {
-    const pts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 10; i++) {
-      const t = i / 10;
-      const z = hl - t * length;
-      const y = height * (0.35 * t + 0.65 * Math.pow(t, 1.55)) + 0.08;
-      pts.push(new THREE.Vector3(side * (hw + 0.04), y, z));
+  // Top curved surface (t=0 at +hl entry -> t=1 at -hl launch lip)
+  for (let i = 0; i <= zSegs; i++) {
+    const t = i / zSegs;
+    const z = hl - t * length;
+    const baseY = rampY(t);
+    for (let j = 0; j < cols; j++) {
+      const col = xCols[j]!;
+      positions.push(col.x, Math.max(0, baseY + col.dy), z);
+      uvs.push(col.u, t);
     }
-    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.075, 10, false);
+  }
+  for (let i = 0; i < zSegs; i++) {
+    for (let j = 0; j < cols - 1; j++) {
+      const a = i * cols + j;
+      const b = a + 1;
+      const c = (i + 1) * cols + j;
+      const d = c + 1;
+      // Right-handed +Y upward: (b - a) x (c - a) = (+X) x (-Z) = +Y
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  // Left & right solid skirts
+  for (const side of [-1, 1] as const) {
+    const startIdx = positions.length / 3;
+    const sx = side * hw;
+    for (let i = 0; i <= zSegs; i++) {
+      const t = i / zSegs;
+      const z = hl - t * length;
+      const yTop = Math.max(0.02, rampY(t) - 0.05);
+      positions.push(sx, 0, z, sx, yTop, z);
+      uvs.push(t, 0, t, 1);
+    }
+    for (let i = 0; i < zSegs; i++) {
+      const b0 = startIdx + i * 2;
+      const t0 = b0 + 1;
+      const b1 = b0 + 2;
+      const t1 = b0 + 3;
+      if (side > 0) {
+        indices.push(b0, t0, b1, t0, t1, b1);
+      } else {
+        indices.push(b0, b1, t0, t0, b1, t1);
+      }
+    }
+  }
+
+  // Back wall at launch lip (-hl)
+  const backStart = positions.length / 3;
+  const lipY = rampY(1);
+  positions.push(-hw, 0, -hl, hw, 0, -hl, -hw, lipY - 0.05, -hl, hw, lipY - 0.05, -hl);
+  uvs.push(0, 0, 1, 0, 0, 1, 1, 1);
+  indices.push(backStart, backStart + 2, backStart + 1, backStart + 1, backStart + 2, backStart + 3);
+
+  void topVerts;
+  const deck = createSmoothMesh(`${name}_deck`, positions, indices, uvs, scene);
+
+  // Curved glowing left & right side launch tubes merged cleanly
+  const buildRail = (side: -1 | 1) => {
+    const pts: Vector3[] = [];
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12;
+      const z = hl - t * length;
+      const y = rampY(t) + 0.08;
+      pts.push(new Vector3(side * (hw + 0.04), y, z));
+    }
+    return MeshBuilder.CreateTube(
+      `${name}_rail_${side > 0 ? "r" : "l"}`,
+      { path: pts, radius: 0.075, tessellation: 10, cap: Mesh.CAP_ALL },
+      scene,
+    );
   };
   const leftRail = buildRail(-1);
   const rightRail = buildRail(1);
+  const rails = Mesh.MergeMeshes([leftRail, rightRail], true, true) ?? leftRail;
+  rails.name = `${name}_rails`;
+  rails.isPickable = false;
 
-  // Merge both rail geometries into one BufferGeometry
-  const lPos = leftRail.attributes.position as THREE.BufferAttribute;
-  const rPos = rightRail.attributes.position as THREE.BufferAttribute;
-  const lNorm = leftRail.attributes.normal as THREE.BufferAttribute;
-  const rNorm = rightRail.attributes.normal as THREE.BufferAttribute;
-  const lIdx = leftRail.index!;
-  const rIdx = rightRail.index!;
-
-  const mergedPos = new Float32Array((lPos.count + rPos.count) * 3);
-  mergedPos.set(lPos.array as Float32Array, 0);
-  mergedPos.set(rPos.array as Float32Array, lPos.count * 3);
-
-  const mergedNorm = new Float32Array((lNorm.count + rNorm.count) * 3);
-  mergedNorm.set(lNorm.array as Float32Array, 0);
-  mergedNorm.set(rNorm.array as Float32Array, lNorm.count * 3);
-
-  const mergedIdx = new Uint32Array(lIdx.count + rIdx.count);
-  for (let i = 0; i < lIdx.count; i++) mergedIdx[i] = lIdx.getX(i);
-  for (let i = 0; i < rIdx.count; i++) mergedIdx[lIdx.count + i] = rIdx.getX(i) + lPos.count;
-
-  const sideRails = new THREE.BufferGeometry();
-  sideRails.setAttribute("position", new THREE.BufferAttribute(mergedPos, 3));
-  sideRails.setAttribute("normal", new THREE.BufferAttribute(mergedNorm, 3));
-  sideRails.setIndex(new THREE.BufferAttribute(mergedIdx, 1));
-  sideRails.computeBoundingSphere();
-
-  leftRail.dispose();
-  rightRail.dispose();
-
-  return { deck, sideRails };
+  return { deck, rails };
 }
 
 /**
- * Generates an undulating smooth desert floor mesh that gently swells into wind-carved dunes
- * outside the circuit corridor while staying mathematically guaranteed flush beneath the track bed.
- * Uses a non-uniform 72x72 grid with uniform 12 m spacing over the entire Neon Canyon footprint
- * (quad diagonal 16.97 m < 19 m clearance margin) so no dune triangle can ever bridge the road.
+ * Generates a smooth non-uniform 60x60 desert canyon floor mesh with uniform 13 m
+ * resolution across the entire Neon Canyon footprint and flat clearance through 34 m
+ * so no dune triangle can ever bridge or clip the road, curbs, barriers, or signs.
  */
-export function buildDesertDuneGeometry(track: GeneratedTrack): THREE.BufferGeometry {
+export function buildDesertDuneMesh(track: GeneratedTrack, scene: Scene): Mesh {
   const outerSegs = 7;
   const innerSegs = 46;
-  const totalSegs = outerSegs * 2 + innerSegs; // 60 segments per axis -> 7,200 tris
+  const totalSegs = outerSegs * 2 + innerSegs; // 60x60 -> 7,200 tris
   const vertsPerSide = totalSegs + 1;
   const innerHalf = 300;
   const outerHalf = 1200;
@@ -287,9 +349,7 @@ export function buildDesertDuneGeometry(track: GeneratedTrack): THREE.BufferGeom
       const lx = axisCoords[ix]!;
       const wx = lx + centerX;
       const clearance = distanceToTrackCenterline(track, wx, wz);
-      // 13.04 m inner quad diagonal = 18.44 m; flat through halfRoad + 26 m (34 m) guarantees
-      // zero triangles touching road, curbs, barriers, lamps, or signs can ever lift above y = 0.
-      const blend = THREE.MathUtils.smoothstep(clearance, halfRoad + 26, halfRoad + 92);
+      const blend = smoothstep(clearance, halfRoad + 26, halfRoad + 92);
 
       let y = 0;
       if (blend > 0.001) {
@@ -299,7 +359,7 @@ export function buildDesertDuneGeometry(track: GeneratedTrack): THREE.BufferGeom
           Math.sin(wx * 0.005 - wz * 0.006) * 1.25 +
           1.15;
         const edgeDist = Math.hypot(lx, lz);
-        const rimLift = THREE.MathUtils.smoothstep(edgeDist, 420, 920) * 14;
+        const rimLift = smoothstep(edgeDist, 420, 920) * 14;
         y = Math.max(0, dune * blend) + rimLift * blend;
       }
 
@@ -308,7 +368,6 @@ export function buildDesertDuneGeometry(track: GeneratedTrack): THREE.BufferGeom
       positions[vIdx * 3 + 1] = y;
       positions[vIdx * 3 + 2] = lz;
 
-      // World-linear UVs keep sand ripple tiling uniform across fine inner & coarse outer zones
       uvs[vIdx * 2] = (lx + outerHalf) / (outerHalf * 2);
       uvs[vIdx * 2 + 1] = (lz + outerHalf) / (outerHalf * 2);
     }
@@ -322,26 +381,19 @@ export function buildDesertDuneGeometry(track: GeneratedTrack): THREE.BufferGeom
       const b = a + 1;
       const c = rowB + ix;
       const d = c + 1;
-      // Upward +Y CCW winding: (+Z) x (+X) = +Y
+      // Right-handed +Y upward: (c - a) x (b - a) = (+Z) x (+X) = +Y
       indices.push(a, c, b, b, c, d);
     }
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  return createSmoothMesh("neonCanyonDunes", positions, indices, uvs, scene);
 }
 
 /**
- * Builds a smooth wind-eroded sandstone canyon mesa / butte archetype
- * with terraced horizontal strata shelves, flared talus skirt, and smooth vertex normals (NO flatShading).
- * Unit scale: base radius ~1.0, height = 1.0 (bottom at y=0, crown at y=1).
+ * Smooth wind-eroded stratified sandstone mesa archetype (14x6 smooth normals, NO flat shading).
+ * Unit scale: base radius ~1.0, height = 1.0 (bottom at y=0, plateau crown at y=1).
  */
-export function buildSmoothMesaGeometry(variant: number): THREE.BufferGeometry {
+export function buildSmoothMesaMesh(name: string, variant: number, scene: Scene): Mesh {
   const radSegs = 14;
   const ySegs = 6;
   const rings = ySegs + 1;
@@ -356,12 +408,11 @@ export function buildSmoothMesaGeometry(variant: number): THREE.BufferGeometry {
   const topRadiusBase = variant === 0 ? 0.56 : variant === 1 ? 0.68 : 0.48;
 
   for (let i = 0; i < rings; i++) {
-    const v = i / ySegs; // 0 base -> 1 top
+    const v = i / ySegs;
     const skirt = Math.pow(1 - v, 2.6) * 0.24;
     const strata = Math.sin(v * Math.PI * 5.0 + variant) * 0.045 * (1 - v * 0.4);
     const crownTuck = v > 0.88 ? Math.pow((v - 0.88) / 0.12, 2) * 0.12 : 0;
-    const baseR = THREE.MathUtils.lerp(1.0, topRadiusBase, Math.pow(v, 0.72)) + skirt + strata - crownTuck;
-    const y = v;
+    const baseR = lerp(1.0, topRadiusBase, Math.pow(v, 0.72)) + skirt + strata - crownTuck;
 
     for (let j = 0; j < radSegs; j++) {
       const theta = (j / radSegs) * Math.PI * 2;
@@ -376,7 +427,7 @@ export function buildSmoothMesaGeometry(variant: number): THREE.BufferGeometry {
 
       const idx = (i * radSegs + j) * 3;
       positions[idx] = x;
-      positions[idx + 1] = y;
+      positions[idx + 1] = v;
       positions[idx + 2] = z;
 
       const uvIdx = (i * radSegs + j) * 2;
@@ -385,7 +436,6 @@ export function buildSmoothMesaGeometry(variant: number): THREE.BufferGeometry {
     }
   }
 
-  // Gently domed sandstone mesa plateau cap
   positions[topCenterIdx * 3] = 0;
   positions[topCenterIdx * 3 + 1] = 1.035;
   positions[topCenterIdx * 3 + 2] = 0;
@@ -401,7 +451,7 @@ export function buildSmoothMesaGeometry(variant: number): THREE.BufferGeometry {
       const b = rB + j;
       const c = rB + jN;
       const d = rA + jN;
-      // Outward CCW winding: (dP/dy) x (dP/dtheta) = (0,1,0) x (-sin,0,cos) = (+cos, 0, +sin) outward
+      // Right-handed outward CCW: (dP/dy) x (dP/dtheta) points outward
       indices.push(a, b, d, b, c, d);
     }
   }
@@ -411,76 +461,71 @@ export function buildSmoothMesaGeometry(variant: number): THREE.BufferGeometry {
     indices.push(topCenterIdx, lastRow + jN, lastRow + j);
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  return createSmoothMesh(name, positions, indices, uvs, scene);
 }
 
 /**
- * Smooth wind-rounded desert canyon boulder (subdivided sphere with smooth vertex normals).
+ * Smooth wind-rounded desert canyon boulder archetype ready for ThinInstance batching.
  */
-export function buildSmoothBoulderGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1, 1);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const uv = geo.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const disp =
-      1 +
-      0.14 * Math.sin(x * 2.4 + y * 1.7) +
-      0.1 * Math.cos(z * 2.8 - x * 1.5);
-    const ny = y < 0 ? y * 0.72 : y;
-    pos.setXYZ(i, x * disp, ny * disp, z * disp);
-    uv.setXY(i, 0.5 + Math.atan2(z, x) / (Math.PI * 2), Math.max(0, Math.min(1, y * 0.5 + 0.5)));
+export function buildSmoothBoulderMesh(name: string, scene: Scene): Mesh {
+  const mesh = MeshBuilder.CreateSphere(name, { diameter: 2, segments: 8 }, scene);
+  const pos = mesh.getVerticesData("position");
+  const idx = mesh.getIndices();
+  if (pos && idx) {
+    const nextPos = new Float32Array(pos.length);
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i]!;
+      const y = pos[i + 1]!;
+      const z = pos[i + 2]!;
+      const disp = 1 + 0.14 * Math.sin(x * 2.4 + y * 1.7) + 0.1 * Math.cos(z * 2.8 - x * 1.5);
+      const ny = y < 0 ? y * 0.72 : y;
+      nextPos[i] = x * disp;
+      nextPos[i + 1] = ny * disp;
+      nextPos[i + 2] = z * disp;
+    }
+    const normals = new Float32Array(nextPos.length);
+    VertexData.ComputeNormals(nextPos, idx, normals);
+    mesh.updateVerticesData("position", nextPos);
+    mesh.updateVerticesData("normal", normals);
   }
-  pos.needsUpdate = true;
-  uv.needsUpdate = true;
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  mesh.isPickable = false;
+  return mesh;
 }
 
 /**
- * Builds a monumental, curved, wind-eroded natural sandstone arch spanning over the track
- * using variable-radius organic cross-sections along a smooth catenary curve (zero box slabs!).
+ * Monumental curved catenary natural sandstone arch spanning over the track.
  */
-export function buildNaturalArchGeometry(span: number, height: number): THREE.BufferGeometry {
+export function buildNaturalArchMesh(name: string, span: number, height: number, scene: Scene): Mesh {
   const halfSpan = span * 0.54;
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-halfSpan - 5.2, -1.2, 0.8),
-    new THREE.Vector3(-halfSpan - 2.2, height * 0.42, 0.4),
-    new THREE.Vector3(-halfSpan * 0.58, height * 0.88, -0.2),
-    new THREE.Vector3(0, height * 1.04, 0),
-    new THREE.Vector3(halfSpan * 0.58, height * 0.88, 0.25),
-    new THREE.Vector3(halfSpan + 2.2, height * 0.42, -0.35),
-    new THREE.Vector3(halfSpan + 5.2, -1.2, -0.7),
-  ]);
-
-  const tubSegs = 24;
+  const ctrl = [
+    new Vector3(-halfSpan - 5.2, -1.2, 0.8),
+    new Vector3(-halfSpan - 2.2, height * 0.42, 0.4),
+    new Vector3(-halfSpan * 0.58, height * 0.88, -0.2),
+    new Vector3(0, height * 1.04, 0),
+    new Vector3(halfSpan * 0.58, height * 0.88, 0.25),
+    new Vector3(halfSpan + 2.2, height * 0.42, -0.35),
+    new Vector3(halfSpan + 5.2, -1.2, -0.7),
+  ];
+  const curve = Curve3.CreateCatmullRomSpline(ctrl, 6, false);
+  const pts = curve.getPoints();
+  const tubSegs = pts.length - 1;
   const radSegs = 14;
-  const frames = curve.computeFrenetFrames(tubSegs, false);
   const positions = new Float32Array((tubSegs + 1) * radSegs * 3);
   const uvs = new Float32Array((tubSegs + 1) * radSegs * 2);
   const indices: number[] = [];
 
-  const pt = new THREE.Vector3();
-  const N = new THREE.Vector3();
-  const B = new THREE.Vector3();
+  const upRef = new Vector3(0, 0, 1);
 
   for (let i = 0; i <= tubSegs; i++) {
     const t = i / tubSegs;
-    curve.getPointAt(t, pt);
-    N.copy(frames.normals[i]!);
-    B.copy(frames.binormals[i]!);
+    const curr = pts[i]!;
+    const prev = pts[Math.max(0, i - 1)]!;
+    const next = pts[Math.min(tubSegs, i + 1)]!;
+    const T = next.subtract(prev).normalize();
+    const N = Vector3.Cross(upRef, T).normalize();
+    const B = Vector3.Cross(T, N).normalize();
 
-    // Thick anchored canyon pillars tapering gracefully to a sculpted overhead stone crown
-    const endWeight = Math.abs(t - 0.5) * 2; // 0 at apex, 1 at ground anchors
+    const endWeight = Math.abs(t - 0.5) * 2;
     const rxBase = 3.0 + endWeight * endWeight * 4.4;
     const rzBase = 3.8 + endWeight * endWeight * 3.8;
 
@@ -494,9 +539,9 @@ export function buildNaturalArchGeometry(span: number, height: number): THREE.Bu
       const cx = Math.cos(ang) * rxBase * organic;
       const cz = Math.sin(ang) * rzBase * organic;
 
-      const vx = pt.x + N.x * cx + B.x * cz;
-      const vy = pt.y + N.y * cx + B.y * cz;
-      const vz = pt.z + N.z * cx + B.z * cz;
+      const vx = curr.x + N.x * cx + B.x * cz;
+      const vy = curr.y + N.y * cx + B.y * cz;
+      const vz = curr.z + N.z * cx + B.z * cz;
 
       const idx = (i * radSegs + j) * 3;
       positions[idx] = vx;
@@ -518,141 +563,125 @@ export function buildNaturalArchGeometry(span: number, height: number): THREE.Bu
       const b = rB + j;
       const c = rB + jN;
       const d = rA + jN;
-      // Outward CCW winding: (dP/dang) x (dP/dt) = B x T = +N outward
+      // Right-handed outward CCW: (dP/dt) x (dP/dang) = T x (-sin*N + cos*B) -> outward when ordered (a, d, b)
       indices.push(a, d, b, b, d, c);
     }
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  return createSmoothMesh(name, positions, indices, uvs, scene);
 }
 
 /**
- * Builds sleek curved tubular arch geometries for Checkpoint Gates, Start Gantry, and Lamp Pylons.
+ * Builds sleek curved tubular arch geometries for Checkpoint Gates, Start Gantry,
+ * gooseneck lamp pylons, and rounded beveled sign housings.
  */
-export function buildTracksideArchGeometries(roadWidth: number) {
+export function buildTracksideArchMeshes(roadWidth: number, scene: Scene) {
   const hw = roadWidth * 0.5;
 
-  // Sleek parabolic checkpoint arch tube
-  const cpCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-hw - 2.35, -0.3, 0),
-    new THREE.Vector3(-hw - 2.15, 5.2, 0),
-    new THREE.Vector3(-hw * 0.72, 8.2, 0),
-    new THREE.Vector3(0, 9.1, 0),
-    new THREE.Vector3(hw * 0.72, 8.2, 0),
-    new THREE.Vector3(hw + 2.15, 5.2, 0),
-    new THREE.Vector3(hw + 2.35, -0.3, 0),
-  ]);
-  const cpFrame = new THREE.TubeGeometry(cpCurve, 34, 0.28, 12, false);
+  const cpFramePath = Curve3.CreateCatmullRomSpline(
+    [
+      new Vector3(-hw - 2.35, -0.3, 0),
+      new Vector3(-hw - 2.15, 5.2, 0),
+      new Vector3(-hw * 0.72, 8.2, 0),
+      new Vector3(0, 9.1, 0),
+      new Vector3(hw * 0.72, 8.2, 0),
+      new Vector3(hw + 2.15, 5.2, 0),
+      new Vector3(hw + 2.35, -0.3, 0),
+    ],
+    6,
+    false,
+  ).getPoints();
 
-  const cpNeonCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-hw - 1.92, 1.4, 0),
-    new THREE.Vector3(-hw - 1.82, 5.1, 0),
-    new THREE.Vector3(-hw * 0.68, 7.82, 0),
-    new THREE.Vector3(0, 8.68, 0),
-    new THREE.Vector3(hw * 0.68, 7.82, 0),
-    new THREE.Vector3(hw + 1.82, 5.1, 0),
-    new THREE.Vector3(hw + 1.92, 1.4, 0),
-  ]);
-  const cpNeon = new THREE.TubeGeometry(cpNeonCurve, 34, 0.14, 10, false);
+  const cpNeonPath = Curve3.CreateCatmullRomSpline(
+    [
+      new Vector3(-hw - 1.92, 1.4, 0),
+      new Vector3(-hw - 1.82, 5.1, 0),
+      new Vector3(-hw * 0.68, 7.82, 0),
+      new Vector3(0, 8.68, 0),
+      new Vector3(hw * 0.68, 7.82, 0),
+      new Vector3(hw + 1.82, 5.1, 0),
+      new Vector3(hw + 1.92, 1.4, 0),
+    ],
+    6,
+    false,
+  ).getPoints();
 
-  // Sculpted futuristic twin-arch Start/Finish Gantry
-  const gantryCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-hw - 3.3, -0.4, 0),
-    new THREE.Vector3(-hw - 2.6, 6.2, 0),
-    new THREE.Vector3(-hw * 0.78, 11.1, 0),
-    new THREE.Vector3(0, 12.1, 0),
-    new THREE.Vector3(hw * 0.78, 11.1, 0),
-    new THREE.Vector3(hw + 2.6, 6.2, 0),
-    new THREE.Vector3(hw + 3.3, -0.4, 0),
-  ]);
-  const gantryArch = new THREE.TubeGeometry(gantryCurve, 40, 0.72, 16, false);
+  const gantryPath = Curve3.CreateCatmullRomSpline(
+    [
+      new Vector3(-hw - 3.3, -0.4, 0),
+      new Vector3(-hw - 2.6, 6.2, 0),
+      new Vector3(-hw * 0.78, 11.1, 0),
+      new Vector3(0, 12.1, 0),
+      new Vector3(hw * 0.78, 11.1, 0),
+      new Vector3(hw + 2.6, 6.2, 0),
+      new Vector3(hw + 3.3, -0.4, 0),
+    ],
+    7,
+    false,
+  ).getPoints();
 
-  const gantryTrimCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-hw - 2.45, 0.8, 0),
-    new THREE.Vector3(-hw - 1.85, 6.1, 0),
-    new THREE.Vector3(-hw * 0.74, 10.4, 0),
-    new THREE.Vector3(0, 11.35, 0),
-    new THREE.Vector3(hw * 0.74, 10.4, 0),
-    new THREE.Vector3(hw + 1.85, 6.1, 0),
-    new THREE.Vector3(hw + 2.45, 0.8, 0),
-  ]);
-  const gantryTrim = new THREE.TubeGeometry(gantryTrimCurve, 40, 0.15, 10, false);
+  const gantryTrimPath = Curve3.CreateCatmullRomSpline(
+    [
+      new Vector3(-hw - 2.45, 0.8, 0),
+      new Vector3(-hw - 1.85, 6.1, 0),
+      new Vector3(-hw * 0.74, 10.4, 0),
+      new Vector3(0, 11.35, 0),
+      new Vector3(hw * 0.74, 10.4, 0),
+      new Vector3(hw + 1.85, 6.1, 0),
+      new Vector3(hw + 2.45, 0.8, 0),
+    ],
+    7,
+    false,
+  ).getPoints();
 
-  // Rounded pill banner housing for the Start Gantry
-  const bw = 22.6;
-  const bh = 2.45;
-  const br = 0.85;
-  const bShape = new THREE.Shape();
-  bShape.moveTo(-bw * 0.5 + br, -bh * 0.5);
-  bShape.lineTo(bw * 0.5 - br, -bh * 0.5);
-  bShape.quadraticCurveTo(bw * 0.5, -bh * 0.5, bw * 0.5, -bh * 0.5 + br);
-  bShape.lineTo(bw * 0.5, bh * 0.5 - br);
-  bShape.quadraticCurveTo(bw * 0.5, bh * 0.5, bw * 0.5 - br, bh * 0.5);
-  bShape.lineTo(-bw * 0.5 + br, bh * 0.5);
-  bShape.quadraticCurveTo(-bw * 0.5, bh * 0.5, -bw * 0.5, bh * 0.5 - br);
-  bShape.lineTo(-bw * 0.5, -bh * 0.5 + br);
-  bShape.quadraticCurveTo(-bw * 0.5, -bh * 0.5, -bw * 0.5 + br, -bh * 0.5);
+  const lampPath = Curve3.CreateCatmullRomSpline(
+    [
+      new Vector3(0, 0, 0),
+      new Vector3(-0.08, 4.6, 0),
+      new Vector3(0.06, 7.6, 0),
+      new Vector3(0.75, 9.1, 0),
+      new Vector3(1.85, 9.45, 0),
+    ],
+    4,
+    false,
+  ).getPoints();
 
-  const gantryBannerShell = new THREE.ExtrudeGeometry(bShape, {
-    depth: 1.9,
-    bevelEnabled: true,
-    bevelThickness: 0.24,
-    bevelSize: 0.2,
-    bevelSegments: 4,
-    curveSegments: 10,
-  });
-  gantryBannerShell.translate(0, 0, -0.95);
-  gantryBannerShell.computeVertexNormals();
+  const gantryArch = MeshBuilder.CreateTube(
+    "gantryArch",
+    { path: gantryPath, radius: 0.72, tessellation: 14, cap: Mesh.CAP_ALL },
+    scene,
+  );
+  const gantryTrim = MeshBuilder.CreateTube(
+    "gantryTrim",
+    { path: gantryTrimPath, radius: 0.15, tessellation: 10, cap: Mesh.CAP_ALL },
+    scene,
+  );
+  const lampPole = MeshBuilder.CreateTube(
+    "lampPoleMaster",
+    { path: lampPath, radius: 0.14, tessellation: 7, cap: Mesh.CAP_ALL },
+    scene,
+  );
 
-  // Graceful curved gooseneck trackside lamp pole
-  const lampPoleCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(-0.08, 4.6, 0),
-    new THREE.Vector3(0.06, 7.6, 0),
-    new THREE.Vector3(0.75, 9.1, 0),
-    new THREE.Vector3(1.85, 9.45, 0),
-  ]);
-  const lampPole = new THREE.TubeGeometry(lampPoleCurve, 10, 0.14, 7, false);
+  // Rounded capsule-pill banner housing for Start Gantry
+  const gantryBannerShell = MeshBuilder.CreateCapsule(
+    "gantryBannerShell",
+    { radius: 1.25, height: 22.8, tessellation: 16, subdivisions: 2 },
+    scene,
+  );
+  gantryBannerShell.rotation.z = Math.PI / 2;
+  gantryBannerShell.scaling.set(1, 1, 0.82);
 
-  // Rounded sleek chevron sign backing board
-  const sw = 3.35;
-  const sh = 1.7;
-  const sr = 0.26;
-  const sShape = new THREE.Shape();
-  sShape.moveTo(-sw * 0.5 + sr, -sh * 0.5);
-  sShape.lineTo(sw * 0.5 - sr, -sh * 0.5);
-  sShape.quadraticCurveTo(sw * 0.5, -sh * 0.5, sw * 0.5, -sh * 0.5 + sr);
-  sShape.lineTo(sw * 0.5, sh * 0.5 - sr);
-  sShape.quadraticCurveTo(sw * 0.5, sh * 0.5, sw * 0.5 - sr, sh * 0.5);
-  sShape.lineTo(-sw * 0.5 + sr, sh * 0.5);
-  sShape.quadraticCurveTo(-sw * 0.5, sh * 0.5, -sw * 0.5, sh * 0.5 - sr);
-  sShape.lineTo(-sw * 0.5, -sh * 0.5 + sr);
-  sShape.quadraticCurveTo(-sw * 0.5, -sh * 0.5, -sw * 0.5 + sr, -sh * 0.5);
-
-  const turnSignBoard = new THREE.ExtrudeGeometry(sShape, {
-    depth: 0.12,
-    bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.04,
-    bevelSegments: 3,
-    curveSegments: 8,
-  });
-  turnSignBoard.translate(0, 0, -0.06);
-  turnSignBoard.computeVertexNormals();
+  gantryArch.isPickable = false;
+  gantryTrim.isPickable = false;
+  lampPole.isPickable = false;
+  gantryBannerShell.isPickable = false;
 
   return {
-    cpFrame,
-    cpNeon,
+    cpFramePath,
+    cpNeonPath,
     gantryArch,
     gantryTrim,
     gantryBannerShell,
     lampPole,
-    turnSignBoard,
   };
 }

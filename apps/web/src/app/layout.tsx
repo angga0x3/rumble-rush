@@ -27,7 +27,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "Rumble Rush — 3D Arcade Combat Racing",
   description:
-    "Rumble Rush Sprint 1 testbed: 3D stylized arcade combat racing built with Next.js, React Three Fiber, Drei, Rapier 3D, and Zustand.",
+    "Rumble Rush: 3D stylized online arcade combat racing built with Next.js, Babylon.js, Rapier 3D, Colyseus, and Zustand.",
 };
 
 export const viewport: Viewport = {

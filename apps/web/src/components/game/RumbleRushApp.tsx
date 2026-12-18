@@ -30,7 +30,7 @@ export function RumbleRushApp() {
             <div className="h-full w-1/2 animate-pulse bg-[#ff8c1a]" />
           </div>
           <p className="mt-4 font-mono text-xs uppercase tracking-[0.28em] text-slate-300">
-            Memuat Neon Canyon &amp; Rapier 3D
+            Memuat Neon Canyon &middot; Babylon.js &amp; Rapier 3D
           </p>
         </div>
       )}

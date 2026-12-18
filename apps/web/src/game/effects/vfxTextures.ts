@@ -1,261 +1,196 @@
-import * as THREE from "three";
+import { DynamicTexture, Texture, type Scene } from "@babylonjs/core";
 
-let smokeTex: THREE.CanvasTexture | null = null;
-let sparkTex: THREE.CanvasTexture | null = null;
-let skidTex: THREE.CanvasTexture | null = null;
-let underglowTex: THREE.CanvasTexture | null = null;
-let contactShadowTex: THREE.CanvasTexture | null = null;
-let plasmaFlameTex: THREE.CanvasTexture | null = null;
-let tireTreadTex: THREE.CanvasTexture | null = null;
+export interface VfxTexturePack {
+  softSmoke: DynamicTexture;
+  glowSpark: DynamicTexture;
+  featheredSkid: DynamicTexture;
+  softUnderglow: DynamicTexture;
+  contactShadow: DynamicTexture;
+  plasmaFlame: DynamicTexture;
+  tireTread: DynamicTexture;
+  dispose: () => void;
+}
+
+function makeDynTex(
+  name: string,
+  width: number,
+  height: number,
+  scene: Scene,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  wrapU: number = Texture.CLAMP_ADDRESSMODE,
+  wrapV: number = Texture.CLAMP_ADDRESSMODE,
+): DynamicTexture {
+  const tex = new DynamicTexture(name, { width, height }, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+  draw(ctx, width, height);
+  tex.update(true);
+  tex.hasAlpha = true;
+  tex.wrapU = wrapU;
+  tex.wrapV = wrapV;
+  return tex;
+}
 
 /**
- * Multi-lobe soft radial cloud texture for drift smoke, dust, explosions, and engine plumes.
- * Smooth alpha falloff to zero eliminates faceted low-poly particle edges.
+ * Generates procedural soft VFX & vehicle detail DynamicTextures scoped cleanly to a Babylon Scene:
+ *  - Soft layered radial smoke clouds (zero harsh edges)
+ *  - Hot-core additive spark streaks
+ *  - Dual-rib feathered rubber tire skid marks
+ *  - Elliptical neon underglow & ambient contact shadows
+ *  - Longitudinal plasma thruster flame with shock-diamond rings
+ *  - Directional racing tire tread bump map
  */
-export function getSoftSmokeTexture(): THREE.CanvasTexture {
-  if (smokeTex) return smokeTex;
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
+export function createVfxTexturePack(scene: Scene): VfxTexturePack {
+  const softSmoke = makeDynTex("vfxSoftSmoke", 128, 128, scene, (ctx, size) => {
     ctx.clearRect(0, 0, size, size);
-    const lobes: ReadonlyArray<[number, number, number, number]> = [
-      [64, 64, 58, 0.72],
-      [48, 56, 38, 0.42],
-      [80, 58, 36, 0.4],
-      [62, 78, 36, 0.38],
-      [58, 46, 32, 0.34],
+    const lobes = [
+      { x: 64, y: 64, r: 58, a: 0.72 },
+      { x: 46, y: 56, r: 38, a: 0.45 },
+      { x: 82, y: 58, r: 36, a: 0.42 },
+      { x: 62, y: 80, r: 36, a: 0.4 },
+      { x: 66, y: 46, r: 34, a: 0.38 },
     ];
-    for (const [cx, cy, r, alpha] of lobes) {
-      const grad = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
-      grad.addColorStop(0, `rgba(255,255,255,${alpha})`);
-      grad.addColorStop(0.45, `rgba(255,255,255,${alpha * 0.55})`);
-      grad.addColorStop(0.78, `rgba(255,255,255,${alpha * 0.14})`);
-      grad.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fill();
+    for (const l of lobes) {
+      const g = ctx.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.r);
+      g.addColorStop(0, `rgba(255,255,255,${l.a})`);
+      g.addColorStop(0.45, `rgba(244,247,252,${l.a * 0.55})`);
+      g.addColorStop(0.78, `rgba(226,232,240,${l.a * 0.16})`);
+      g.addColorStop(1, "rgba(226,232,240,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
     }
-  }
-  smokeTex = new THREE.CanvasTexture(canvas);
-  smokeTex.colorSpace = THREE.SRGBColorSpace;
-  return smokeTex;
-}
+  });
 
-/**
- * Bright hot-core streak texture for additive drift sparks, boost embers, and impacts.
- */
-export function getGlowSparkTexture(): THREE.CanvasTexture {
-  if (sparkTex) return sparkTex;
-  const w = 128;
-  const h = 64;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.clearRect(0, 0, w, h);
-    ctx.save();
-    ctx.translate(w * 0.5, h * 0.5);
-    ctx.scale(1, 0.42);
-    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, w * 0.48);
-    grad.addColorStop(0, "rgba(255,255,255,1)");
-    grad.addColorStop(0.22, "rgba(255,255,255,0.9)");
-    grad.addColorStop(0.55, "rgba(255,255,255,0.28)");
-    grad.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, w * 0.48, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-  sparkTex = new THREE.CanvasTexture(canvas);
-  sparkTex.colorSpace = THREE.SRGBColorSpace;
-  return sparkTex;
-}
+  const glowSpark = makeDynTex("vfxGlowSpark", 128, 128, scene, (ctx, size) => {
+    ctx.clearRect(0, 0, size, size);
+    const halo = ctx.createRadialGradient(64, 64, 0, 64, 64, 60);
+    halo.addColorStop(0, "rgba(255,255,255,1)");
+    halo.addColorStop(0.18, "rgba(255,250,235,0.92)");
+    halo.addColorStop(0.44, "rgba(255,220,160,0.42)");
+    halo.addColorStop(0.74, "rgba(255,180,90,0.10)");
+    halo.addColorStop(1, "rgba(255,160,60,0)");
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, size, size);
+  });
 
-/**
- * Feathered dual-rib tire rubber skid mark that blends naturally onto asphalt.
- */
-export function getFeatheredSkidTexture(): THREE.CanvasTexture {
-  if (skidTex) return skidTex;
-  const w = 64;
-  const h = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
+  const featheredSkid = makeDynTex("vfxFeatheredSkid", 64, 128, scene, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
-    // Horizontal tread ribs with soft edge falloff
-    const across = ctx.createLinearGradient(0, 0, w, 0);
-    across.addColorStop(0, "rgba(10,12,16,0)");
-    across.addColorStop(0.18, "rgba(10,12,16,0.72)");
-    across.addColorStop(0.36, "rgba(10,12,16,0.52)");
-    across.addColorStop(0.5, "rgba(10,12,16,0.32)");
-    across.addColorStop(0.64, "rgba(10,12,16,0.52)");
-    across.addColorStop(0.82, "rgba(10,12,16,0.72)");
-    across.addColorStop(1, "rgba(10,12,16,0)");
-    ctx.fillStyle = across;
+    const vFade = ctx.createLinearGradient(0, 0, 0, h);
+    vFade.addColorStop(0, "rgba(18,22,28,0)");
+    vFade.addColorStop(0.18, "rgba(18,22,28,0.92)");
+    vFade.addColorStop(0.82, "rgba(18,22,28,0.92)");
+    vFade.addColorStop(1, "rgba(18,22,28,0)");
+    ctx.fillStyle = vFade;
     ctx.fillRect(0, 0, w, h);
 
-    // Longitudinal feather mask at top & bottom ends
     ctx.globalCompositeOperation = "destination-in";
-    const along = ctx.createLinearGradient(0, 0, 0, h);
-    along.addColorStop(0, "rgba(255,255,255,0)");
-    along.addColorStop(0.18, "rgba(255,255,255,1)");
-    along.addColorStop(0.82, "rgba(255,255,255,1)");
-    along.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = along;
+    const hMask = ctx.createLinearGradient(0, 0, w, 0);
+    hMask.addColorStop(0, "rgba(255,255,255,0)");
+    hMask.addColorStop(0.14, "rgba(255,255,255,0.95)");
+    hMask.addColorStop(0.4, "rgba(255,255,255,0.85)");
+    hMask.addColorStop(0.5, "rgba(255,255,255,0.28)");
+    hMask.addColorStop(0.6, "rgba(255,255,255,0.85)");
+    hMask.addColorStop(0.86, "rgba(255,255,255,0.95)");
+    hMask.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = hMask;
     ctx.fillRect(0, 0, w, h);
-  }
-  skidTex = new THREE.CanvasTexture(canvas);
-  skidTex.colorSpace = THREE.SRGBColorSpace;
-  return skidTex;
-}
+    ctx.globalCompositeOperation = "source-over";
+  });
 
-/**
- * Soft elliptical underglow halo texture replacing sharp rectangular planes under vehicles.
- */
-export function getSoftUnderglowTexture(): THREE.CanvasTexture {
-  if (underglowTex) return underglowTex;
-  const w = 256;
-  const h = 512;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
+  const softUnderglow = makeDynTex("vfxSoftUnderglow", 128, 256, scene, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     ctx.save();
-    ctx.translate(w * 0.5, h * 0.5);
+    ctx.translate(w / 2, h / 2);
     ctx.scale(1, h / w);
-    const grad = ctx.createRadialGradient(0, 0, w * 0.08, 0, 0, w * 0.48);
-    grad.addColorStop(0, "rgba(255,255,255,0.68)");
-    grad.addColorStop(0.45, "rgba(255,255,255,0.36)");
-    grad.addColorStop(0.76, "rgba(255,255,255,0.10)");
-    grad.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, w * 0.48, 0, Math.PI * 2);
-    ctx.fill();
+    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, w * 0.49);
+    g.addColorStop(0, "rgba(255,255,255,0.85)");
+    g.addColorStop(0.42, "rgba(255,255,255,0.45)");
+    g.addColorStop(0.74, "rgba(255,255,255,0.12)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(-w / 2, -w / 2, w, w);
     ctx.restore();
-  }
-  underglowTex = new THREE.CanvasTexture(canvas);
-  underglowTex.colorSpace = THREE.SRGBColorSpace;
-  return underglowTex;
-}
+  });
 
-/**
- * Soft ambient-occlusion ground contact shadow grounding every vehicle on asphalt.
- */
-export function getContactShadowTexture(): THREE.CanvasTexture {
-  if (contactShadowTex) return contactShadowTex;
-  const w = 256;
-  const h = 512;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
+  const contactShadow = makeDynTex("vfxContactShadow", 128, 256, scene, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     ctx.save();
-    ctx.translate(w * 0.5, h * 0.5);
+    ctx.translate(w / 2, h / 2);
     ctx.scale(1, h / w);
-    const grad = ctx.createRadialGradient(0, 0, w * 0.14, 0, 0, w * 0.48);
-    grad.addColorStop(0, "rgba(4,7,12,0.78)");
-    grad.addColorStop(0.55, "rgba(4,7,12,0.48)");
-    grad.addColorStop(0.82, "rgba(4,7,12,0.14)");
-    grad.addColorStop(1, "rgba(4,7,12,0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, w * 0.48, 0, Math.PI * 2);
-    ctx.fill();
+    const g = ctx.createRadialGradient(0, 0, 8, 0, 0, w * 0.48);
+    g.addColorStop(0, "rgba(5,9,14,0.86)");
+    g.addColorStop(0.54, "rgba(5,9,14,0.68)");
+    g.addColorStop(0.78, "rgba(5,9,14,0.22)");
+    g.addColorStop(1, "rgba(5,9,14,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(-w / 2, -w / 2, w, w);
     ctx.restore();
-  }
-  contactShadowTex = new THREE.CanvasTexture(canvas);
-  contactShadowTex.colorSpace = THREE.SRGBColorSpace;
-  return contactShadowTex;
-}
+  });
 
-/**
- * Smooth longitudinal plasma thruster texture with subtle shock-diamond modulation
- * and feathered alpha tip for additive LatheGeometry exhaust plumes.
- */
-export function getPlasmaFlameTexture(): THREE.CanvasTexture {
-  if (plasmaFlameTex) return plasmaFlameTex;
-  const w = 64;
-  const h = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
+  const plasmaFlame = makeDynTex("vfxPlasmaFlame", 64, 128, scene, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
-    // V=1 at nozzle throat (top of canvas), V=0 at feathered tip (bottom)
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, "rgba(255,255,255,0.98)");
-    grad.addColorStop(0.18, "rgba(255,255,255,0.92)");
-    grad.addColorStop(0.42, "rgba(255,255,255,0.72)");
-    grad.addColorStop(0.72, "rgba(255,255,255,0.28)");
-    grad.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = grad;
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.24, "rgba(255,255,255,0.92)");
+    g.addColorStop(0.58, "rgba(255,255,255,0.48)");
+    g.addColorStop(0.85, "rgba(255,255,255,0.12)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle shock-diamond energy bands
-    for (const bandY of [48, 108, 162]) {
-      const band = ctx.createLinearGradient(0, bandY - 18, 0, bandY + 18);
+    for (const y of [22, 50, 78]) {
+      const band = ctx.createLinearGradient(0, y - 8, 0, y + 8);
       band.addColorStop(0, "rgba(255,255,255,0)");
-      band.addColorStop(0.5, "rgba(255,255,255,0.38)");
+      band.addColorStop(0.5, "rgba(255,255,255,0.34)");
       band.addColorStop(1, "rgba(255,255,255,0)");
       ctx.fillStyle = band;
-      ctx.fillRect(0, bandY - 18, w, 36);
+      ctx.fillRect(0, y - 8, w, 16);
     }
-  }
-  plasmaFlameTex = new THREE.CanvasTexture(canvas);
-  plasmaFlameTex.colorSpace = THREE.SRGBColorSpace;
-  return plasmaFlameTex;
-}
+  });
 
-/**
- * Subtle directional racing-slick & rain-groove bump texture for curved tire treads.
- */
-export function getTireTreadTexture(): THREE.CanvasTexture {
-  if (tireTreadTex) return tireTreadTex;
-  const w = 256;
-  const h = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    ctx.fillStyle = "#888888";
-    ctx.fillRect(0, 0, w, h);
-    // Circumferential grooves
-    ctx.fillStyle = "#353535";
-    ctx.fillRect(0, 36, w, 8);
-    ctx.fillRect(0, 84, w, 8);
-    // Diagonal sipes
-    ctx.strokeStyle = "#484848";
-    ctx.lineWidth = 5;
-    for (let x = -32; x < w + 32; x += 24) {
-      ctx.beginPath();
-      ctx.moveTo(x, 6);
-      ctx.lineTo(x + 14, 34);
-      ctx.stroke();
+  const tireTread = makeDynTex(
+    "vfxTireTread",
+    256,
+    256,
+    scene,
+    (ctx, size) => {
+      ctx.fillStyle = "rgb(128,128,255)";
+      ctx.fillRect(0, 0, size, size);
+      ctx.strokeStyle = "rgb(128,104,248)";
+      ctx.lineWidth = 6;
+      for (let y = -size; y < size * 2; y += 22) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(size * 0.5, y + 18);
+        ctx.lineTo(size, y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgb(108,128,248)";
+      ctx.fillRect(size * 0.34, 0, 7, size);
+      ctx.fillRect(size * 0.64, 0, 7, size);
+    },
+    Texture.WRAP_ADDRESSMODE,
+    Texture.WRAP_ADDRESSMODE,
+  );
+  tireTread.hasAlpha = false;
+  tireTread.uScale = 2;
+  tireTread.vScale = 6;
 
-      ctx.beginPath();
-      ctx.moveTo(x, 122);
-      ctx.lineTo(x + 14, 94);
-      ctx.stroke();
-    }
-  }
-  tireTreadTex = new THREE.CanvasTexture(canvas);
-  tireTreadTex.wrapS = THREE.RepeatWrapping;
-  tireTreadTex.wrapT = THREE.ClampToEdgeWrapping;
-  tireTreadTex.repeat.set(6, 1);
-  return tireTreadTex;
+  return {
+    softSmoke,
+    glowSpark,
+    featheredSkid,
+    softUnderglow,
+    contactShadow,
+    plasmaFlame,
+    tireTread,
+    dispose: () => {
+      softSmoke.dispose();
+      glowSpark.dispose();
+      featheredSkid.dispose();
+      softUnderglow.dispose();
+      contactShadow.dispose();
+      plasmaFlame.dispose();
+      tireTread.dispose();
+    },
+  };
 }

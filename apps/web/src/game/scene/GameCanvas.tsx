@@ -1,24 +1,14 @@
 "use client";
 
-import { Component, Suspense, useEffect, type ErrorInfo, type ReactNode } from "react";
-import { Canvas } from "@react-three/fiber";
-import { Environment, Lightformer } from "@react-three/drei";
-import { Physics } from "@react-three/rapier";
-import * as THREE from "three";
-import { PHYSICS_CONFIG, WEAPONS } from "@rumble-rush/shared";
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { WEAPONS } from "@rumble-rush/shared";
 import { formatRaceTime } from "@rumble-rush/game-logic";
 import { inputManager } from "@/game/engine/InputManager";
 import { gyroController } from "@/game/engine/GyroController";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
-import { NeonCanyonScene } from "@/game/tracks/NeonCanyonScene";
-import { TestVehicle } from "@/game/vehicles/TestVehicle";
-import { AiRacers } from "@/game/vehicles/AiRacers";
-import { RemoteRacers } from "@/game/vehicles/RemoteRacers";
-import { CombatArena } from "@/game/combat/CombatArena";
-import { VehicleVfx } from "@/game/effects/VehicleVfx";
-import { ThirdPersonCamera } from "@/game/camera/ThirdPersonCamera";
 import { multiplayerClient } from "@/multiplayer/MultiplayerClient";
 import { useGameStore } from "@/stores/useGameStore";
+import { BabylonGameWorld } from "./BabylonGameWorld";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -51,71 +41,14 @@ class CanvasErrorBoundary extends Component<{ children: ReactNode }, ErrorBounda
   }
 }
 
-function SceneWorld() {
-  const showPhysicsDebug = useGameStore((s) => s.showPhysicsDebug);
-
-  return (
-    <>
-      <Environment resolution={64} frames={1}>
-        <Lightformer
-          form="rect"
-          intensity={2.1}
-          color="#ffd4a0"
-          position={[0, 7, -24]}
-          scale={[48, 14, 1]}
-          target={[0, 0, 0]}
-        />
-        <Lightformer
-          form="ring"
-          intensity={1.2}
-          color="#6ad0e6"
-          position={[0, 16, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
-          scale={28}
-        />
-        <Lightformer
-          form="rect"
-          intensity={0.95}
-          color="#bce4f2"
-          position={[18, 6, 20]}
-          scale={[26, 8, 1]}
-          target={[0, 0, 0]}
-        />
-        <Lightformer
-          form="rect"
-          intensity={0.85}
-          color="#ffaa6b"
-          position={[-20, 4, -8]}
-          scale={[24, 6, 1]}
-          target={[0, 0, 0]}
-        />
-      </Environment>
-
-      <Physics
-        gravity={[0, PHYSICS_CONFIG.gravity, 0]}
-        timeStep={PHYSICS_CONFIG.fixedTimeStep}
-        debug={showPhysicsDebug}
-      >
-        <NeonCanyonScene />
-        <TestVehicle />
-        <AiRacers />
-      </Physics>
-
-      <RemoteRacers />
-      <CombatArena />
-      <VehicleVfx />
-      <ThirdPersonCamera />
-    </>
-  );
-}
-
 /**
- * Root 3D viewport component wrapping React Three Fiber, Drei, Rapier 3D, and pooled VFX.
- * Bridges the standalone `inputManager`, `simulationRuntime`, and Colyseus `multiplayerClient`.
+ * Root 3D viewport component hosting Babylon.js WebGL2 engine, GlowLayer neon bloom,
+ * direct Rapier 3D physics lockstep, and Colyseus multiplayer synchronization.
  */
 export function GameCanvas() {
   const phase = useGameStore((s) => s.phase);
-  const quality = useGameStore((s) => s.quality);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
 
   useEffect(() => {
     const timers = new Set<number>();
@@ -402,6 +335,17 @@ export function GameCanvas() {
       }
     });
 
+    let world: BabylonGameWorld | null = null;
+    if (canvasRef.current) {
+      try {
+        world = new BabylonGameWorld(canvasRef.current);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Babylon.js WebGL initialization failed.";
+        console.error("[GameCanvas] Babylon init error:", err);
+        schedule(() => setInitError(msg), 0);
+      }
+    }
+
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
       detachInput();
@@ -410,6 +354,7 @@ export function GameCanvas() {
       multiplayerClient.setCallbacks(null);
       unsubHud();
       unsubEvents();
+      world?.dispose();
     };
   }, []);
 
@@ -417,27 +362,25 @@ export function GameCanvas() {
     inputManager.setEnabled(phase === "racing" || phase === "countdown");
   }, [phase]);
 
-  const dpr: [number, number] = quality === "high" ? [1, 2] : quality === "medium" ? [1, 1.5] : [1, 1];
+  if (initError) {
+    return (
+      <div className="flex h-dvh w-screen flex-col items-center justify-center bg-[#0d1822] px-6 text-center text-slate-100">
+        <p className="font-mono text-xs uppercase tracking-[0.25em] text-amber-400">
+          WebGL Renderer Unavailable
+        </p>
+        <p className="mt-2 max-w-md text-sm text-slate-300">{initError}</p>
+      </div>
+    );
+  }
 
   return (
     <CanvasErrorBoundary>
       <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-[#0c2436]">
-        <Canvas
-          shadows={quality !== "low"}
-          dpr={dpr}
-          camera={{ position: [5, 2.2, 16], fov: 44, near: 0.5, far: 1600 }}
-          gl={{
-            antialias: quality !== "low",
-            powerPreference: "high-performance",
-            toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: 1.06,
-          }}
-          aria-label="Rumble Rush 3D Neon Canyon Viewport"
-        >
-          <Suspense fallback={null}>
-            <SceneWorld />
-          </Suspense>
-        </Canvas>
+        <canvas
+          ref={canvasRef}
+          className="block h-full w-full touch-none outline-none"
+          aria-label="Rumble Rush 3D Neon Canyon Viewport (Babylon.js)"
+        />
       </div>
     </CanvasErrorBoundary>
   );
