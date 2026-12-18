@@ -1,7 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { Globe, Loader2, LogIn, Play, SlidersHorizontal, Timer, Trophy, Users } from "lucide-react";
+import {
+  Globe,
+  Loader2,
+  LogIn,
+  Play,
+  SlidersHorizontal,
+  Timer,
+  Trophy,
+  Users,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import {
   VEHICLE_CATALOG,
   getVehicleById,
@@ -54,12 +65,14 @@ export function TitleOverlay() {
   const onlineError = useGameStore((s) => s.onlineError);
   const selectedVehicleId = useGameStore((s) => s.selectedVehicleId);
   const personalBest = useGameStore((s) => s.personalBest);
+  const audioSettings = useGameStore((s) => s.audioSettings);
   const setMenuMode = useGameStore((s) => s.setMenuMode);
   const setDifficulty = useGameStore((s) => s.setDifficulty);
   const setPlayerName = useGameStore((s) => s.setPlayerName);
   const selectVehicle = useGameStore((s) => s.selectVehicle);
   const startRace = useGameStore((s) => s.startRace);
   const joinRoomByCode = useGameStore((s) => s.joinRoomByCode);
+  const toggleAudioMute = useGameStore((s) => s.toggleAudioMute);
   const toggleChecklistDrawer = useGameStore((s) => s.toggleChecklistDrawer);
 
   const [roomCode, setRoomCode] = useState("");
@@ -75,22 +88,43 @@ export function TitleOverlay() {
     <main className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#091520]/88 via-[#091520]/42 to-transparent p-5 sm:p-8 lg:px-12 lg:py-8">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-mono text-[11px] font-medium uppercase tracking-[0.24em] text-amber-200/90 sm:text-xs">
-          Sprint 5 · Online Infrastructure
+          Babylon.js · Combat Racing Online
         </p>
-        {hasRecord && (
-          <div className="inline-flex items-center gap-2 rounded-lg bg-[#0c141d]/75 px-3 py-1.5 font-mono text-xs text-emerald-300 backdrop-blur-md">
-            <Trophy className="h-3.5 w-3.5" />
-            <span>
-              {personalBest.bestPosition !== null
-                ? `Best ${formatOrdinal(personalBest.bestPosition)}`
-                : null}
-              {personalBest.bestPosition !== null && personalBest.bestRaceMs !== null ? " · " : null}
-              {personalBest.bestRaceMs !== null
-                ? `PB ${formatRaceTime(personalBest.bestRaceMs)}`
-                : null}
-            </span>
-          </div>
-        )}
+        <div className="pointer-events-auto flex items-center gap-2">
+          {hasRecord && (
+            <div className="inline-flex items-center gap-2 rounded-lg bg-[#0c141d]/75 px-3 py-1.5 font-mono text-xs text-emerald-300 backdrop-blur-md">
+              <Trophy className="h-3.5 w-3.5" />
+              <span>
+                {personalBest.bestPosition !== null
+                  ? `Best ${formatOrdinal(personalBest.bestPosition)}`
+                  : null}
+                {personalBest.bestPosition !== null && personalBest.bestRaceMs !== null ? " · " : null}
+                {personalBest.bestRaceMs !== null
+                  ? `PB ${formatRaceTime(personalBest.bestRaceMs)}`
+                  : null}
+              </span>
+            </div>
+          )}
+          <button
+            id="btn-menu-audio"
+            type="button"
+            onClick={toggleAudioMute}
+            aria-pressed={audioSettings.muted}
+            title={audioSettings.muted ? "Aktifkan musik & SFX" : "Bisukan musik & SFX"}
+            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 font-mono text-[11px] font-semibold backdrop-blur-md transition ${
+              audioSettings.muted
+                ? "bg-rose-950/80 text-rose-300 hover:bg-rose-900/80"
+                : "bg-[#0c141d]/75 text-slate-200 hover:bg-[#162230]"
+            }`}
+          >
+            {audioSettings.muted ? (
+              <VolumeX className="h-3.5 w-3.5" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 text-[#00e5ff]" />
+            )}
+            <span className="hidden sm:inline">{audioSettings.muted ? "MUTE" : "AUDIO"}</span>
+          </button>
+        </div>
       </header>
 
       <section className="my-auto max-w-md py-2">

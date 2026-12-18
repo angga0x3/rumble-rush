@@ -21,6 +21,7 @@ import {
 } from "@rumble-rush/shared";
 import { sampleInterpolatedPose } from "@rumble-rush/game-logic";
 import { inputManager } from "@/game/engine/InputManager";
+import { audioEngine } from "@/game/audio/AudioEngine";
 import { simulationRuntime, type RemoteRosterEntry } from "@/game/engine/SimulationRuntime";
 import { useGameStore } from "@/stores/useGameStore";
 import { RapierPhysicsBridge } from "@/game/physics/RapierPhysicsBridge";
@@ -582,9 +583,10 @@ export class BabylonGameWorld {
       store.telemetry.checkpointIndex,
     );
 
-    // 8. Update 3D combat entities & ThinInstanced soft VFX
+    // 8. Update 3D combat entities, ThinInstanced soft VFX, & real-time engine/drift audio
     this.combatArena.update(deltaSec, this.elapsedSeconds, showAi, this.cameraRig.camera);
     this.vfxSystem.update(deltaSec, this.cameraRig.camera);
+    audioEngine.updateContinuous(deltaSec, store.phase, this.playerVehicleId);
   }
 
   public dispose(): void {

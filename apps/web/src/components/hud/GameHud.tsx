@@ -10,6 +10,8 @@ import {
   RotateCcw,
   Shield,
   SlidersHorizontal,
+  Volume2,
+  VolumeX,
   Zap,
 } from "lucide-react";
 import { formatOrdinal, formatRaceTime } from "@rumble-rush/game-logic";
@@ -53,11 +55,13 @@ export function GameHud() {
   const difficulty = useGameStore((s) => s.difficulty);
   const damageFlashActive = useGameStore((s) => s.damageFlashActive);
   const cameraMode = useGameStore((s) => s.cameraMode);
+  const audioSettings = useGameStore((s) => s.audioSettings);
   const showPhysicsDebug = useGameStore((s) => s.showPhysicsDebug);
   const countdownBanner = useGameStore((s) => s.countdownBanner);
   const bannerFlash = useGameStore((s) => s.bannerFlash);
   const telemetry = useGameStore((s) => s.telemetry);
   const cycleCameraMode = useGameStore((s) => s.cycleCameraMode);
+  const toggleAudioMute = useGameStore((s) => s.toggleAudioMute);
   const togglePhysicsDebug = useGameStore((s) => s.togglePhysicsDebug);
   const toggleChecklistDrawer = useGameStore((s) => s.toggleChecklistDrawer);
   const requestRespawn = useGameStore((s) => s.requestRespawn);
@@ -276,11 +280,30 @@ export function GameHud() {
               <span>PHY</span>
             </button>
             <button
+              id="btn-hud-audio"
+              type="button"
+              onClick={toggleAudioMute}
+              aria-pressed={audioSettings.muted}
+              title={audioSettings.muted ? "Aktifkan audio" : "Bisukan audio"}
+              aria-label={audioSettings.muted ? "Aktifkan audio" : "Bisukan audio"}
+              className={`flex h-10 items-center justify-center rounded-lg px-2.5 backdrop-blur-md transition sm:px-3 ${
+                audioSettings.muted
+                  ? "bg-rose-950/80 text-rose-300 hover:bg-rose-900/80"
+                  : "bg-[#0c141d]/75 text-slate-100 hover:bg-[#162230]"
+              }`}
+            >
+              {audioSettings.muted ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
               id="btn-hud-settings"
               type="button"
               onClick={toggleChecklistDrawer}
-              title="Pengaturan kontrol & grafis"
-              aria-label="Pengaturan kontrol dan grafis"
+              title="Pengaturan audio, kontrol & grafis"
+              aria-label="Pengaturan audio, kontrol dan grafis"
               className="flex h-10 items-center justify-center rounded-lg bg-[#0c141d]/75 px-2.5 text-slate-100 backdrop-blur-md transition hover:bg-[#162230] sm:px-3"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />

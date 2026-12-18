@@ -5,6 +5,7 @@ import { WEAPONS } from "@rumble-rush/shared";
 import { formatRaceTime } from "@rumble-rush/game-logic";
 import { inputManager } from "@/game/engine/InputManager";
 import { gyroController } from "@/game/engine/GyroController";
+import { audioEngine } from "@/game/audio/AudioEngine";
 import { simulationRuntime } from "@/game/engine/SimulationRuntime";
 import { multiplayerClient } from "@/multiplayer/MultiplayerClient";
 import { useGameStore } from "@/stores/useGameStore";
@@ -43,7 +44,7 @@ class CanvasErrorBoundary extends Component<{ children: ReactNode }, ErrorBounda
 
 /**
  * Root 3D viewport component hosting Babylon.js WebGL2 engine, GlowLayer neon bloom,
- * direct Rapier 3D physics lockstep, and Colyseus multiplayer synchronization.
+ * direct Rapier 3D physics lockstep, Howler.js audio engine, and Colyseus multiplayer sync.
  */
 export function GameCanvas() {
   const phase = useGameStore((s) => s.phase);
@@ -77,6 +78,7 @@ export function GameCanvas() {
     let onlineLapTimes: number[] = [];
 
     useGameStore.getState().hydrateRecords();
+    const detachAudio = audioEngine.attach(window);
 
     inputManager.setHandlers({
       onRespawnCheckpoint: () => {
@@ -127,6 +129,7 @@ export function GameCanvas() {
         }
       },
       onRaceEvent: (ev, sessionId) => {
+        audioEngine.handleOnlineRaceEvent(ev, sessionId);
         const store = useGameStore.getState();
         switch (ev.type) {
           case "COUNTDOWN_TICK":
@@ -219,6 +222,7 @@ export function GameCanvas() {
     });
 
     const unsubEvents = simulationRuntime.subscribeEvents((event) => {
+      audioEngine.handleGameEvent(event);
       const store = useGameStore.getState();
       switch (event.type) {
         case "COUNTDOWN_TICK":
@@ -348,6 +352,7 @@ export function GameCanvas() {
 
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
+      detachAudio();
       detachInput();
       gyroController.detach();
       simulationRuntime.setOnlineInputSender(null);
@@ -360,6 +365,7 @@ export function GameCanvas() {
 
   useEffect(() => {
     inputManager.setEnabled(phase === "racing" || phase === "countdown");
+    audioEngine.setPhase(phase);
   }, [phase]);
 
   if (initError) {

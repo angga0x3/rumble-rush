@@ -1,6 +1,15 @@
 "use client";
 
-import { Check, Compass, Gamepad2, MoveHorizontal, RotateCcw, X } from "lucide-react";
+import {
+  Check,
+  Compass,
+  Gamepad2,
+  MoveHorizontal,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 import {
   SPRINT_1_CHECKLIST,
   SPRINT_2_CHECKLIST,
@@ -34,8 +43,11 @@ export function SprintDrawer() {
   const quality = useGameStore((s) => s.quality);
   const setQuality = useGameStore((s) => s.setQuality);
   const mobileControls = useGameStore((s) => s.mobileControls);
+  const audioSettings = useGameStore((s) => s.audioSettings);
   const gyroPermission = useGameStore((s) => s.gyroPermission);
   const updateMobileControls = useGameStore((s) => s.updateMobileControls);
+  const updateAudioSettings = useGameStore((s) => s.updateAudioSettings);
+  const toggleAudioMute = useGameStore((s) => s.toggleAudioMute);
   const setMobileSteeringMode = useGameStore((s) => s.setMobileSteeringMode);
   const enableGyroPermission = useGameStore((s) => s.enableGyroPermission);
   const calibrateGyro = useGameStore((s) => s.calibrateGyro);
@@ -67,7 +79,7 @@ export function SprintDrawer() {
 
   return (
     <aside
-      aria-label="Status Sprint, Kontrol Mobile, dan Pengaturan Grafis"
+      aria-label="Status Sprint, Audio, Kontrol Mobile, dan Pengaturan Grafis"
       className="fixed inset-y-0 right-0 z-30 flex w-full max-w-sm flex-col bg-[#0c141d]/95 p-6 text-slate-100 backdrop-blur-xl"
     >
       <div className="flex items-center justify-between">
@@ -91,6 +103,83 @@ export function SprintDrawer() {
       </div>
 
       <div className="mt-5 flex-1 space-y-6 overflow-y-auto pr-1">
+        {/* Audio & Backsound Section */}
+        <section>
+          <div className="flex items-center justify-between">
+            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#00e5ff]">
+              Audio &amp; Backsound
+            </p>
+            <button
+              id="btn-drawer-audio-mute"
+              type="button"
+              onClick={toggleAudioMute}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[10px] font-semibold uppercase transition ${
+                audioSettings.muted
+                  ? "bg-rose-950/90 text-rose-300"
+                  : "bg-slate-800 text-emerald-300 hover:bg-slate-700"
+              }`}
+            >
+              {audioSettings.muted ? (
+                <>
+                  <VolumeX className="h-3 w-3" />
+                  <span>Bisukan Aktif</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="h-3 w-3" />
+                  <span>Audio Aktif</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="mt-2.5 space-y-3 rounded-xl bg-slate-900/75 p-3.5">
+            <label className="block">
+              <div className="mb-1 flex justify-between font-mono text-[11px] text-slate-300">
+                <span>Musik / Backsound</span>
+                <span className="tabular-nums">{Math.round(audioSettings.musicVolume * 100)}%</span>
+              </div>
+              <input
+                id="rng-music-volume"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={audioSettings.musicVolume}
+                onChange={(e) =>
+                  updateAudioSettings({
+                    musicVolume: Number.parseFloat(e.target.value),
+                    muted: false,
+                  })
+                }
+                className="w-full accent-[#00e5ff]"
+              />
+            </label>
+
+            <label className="block">
+              <div className="mb-1 flex justify-between font-mono text-[11px] text-slate-300">
+                <span>Efek Suara &amp; Mesin (SFX)</span>
+                <span className="tabular-nums">{Math.round(audioSettings.sfxVolume * 100)}%</span>
+              </div>
+              <input
+                id="rng-sfx-volume"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={audioSettings.sfxVolume}
+                onChange={(e) =>
+                  updateAudioSettings({
+                    sfxVolume: Number.parseFloat(e.target.value),
+                    muted: false,
+                  })
+                }
+                className="w-full accent-[#ff8c1a]"
+              />
+            </label>
+          </div>
+        </section>
+
         {/* Mobile Controls Section */}
         <section>
           <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-amber-300">

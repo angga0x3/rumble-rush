@@ -25,6 +25,11 @@ import {
 } from "@/game/engine/SimulationRuntime";
 import { inputManager } from "@/game/engine/InputManager";
 import { gyroController } from "@/game/engine/GyroController";
+import {
+  audioEngine,
+  DEFAULT_AUDIO_SETTINGS,
+  type AudioSettings,
+} from "@/game/audio/AudioEngine";
 import { multiplayerClient } from "@/multiplayer/MultiplayerClient";
 
 export type AppPhase = RuntimePhase;
@@ -38,8 +43,40 @@ export interface BannerFlash {
 
 const CAMERA_ORDER: readonly CameraMode[] = ["chase", "near", "hood"];
 const MOBILE_SETTINGS_KEY = "rumble-rush:settings:mobile:v1";
+const AUDIO_SETTINGS_KEY = "rumble-rush:settings:audio:v1";
 const PROFILE_NAME_KEY = "rumble-rush:profile:name:v1";
 let flashSeq = 1;
+
+function loadAudioSettings(): AudioSettings {
+  if (typeof window === "undefined") return { ...DEFAULT_AUDIO_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(AUDIO_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_AUDIO_SETTINGS };
+    const p = JSON.parse(raw) as Partial<AudioSettings>;
+    return {
+      muted: Boolean(p.muted),
+      musicVolume:
+        typeof p.musicVolume === "number"
+          ? clamp(p.musicVolume, 0, 1)
+          : DEFAULT_AUDIO_SETTINGS.musicVolume,
+      sfxVolume:
+        typeof p.sfxVolume === "number"
+          ? clamp(p.sfxVolume, 0, 1)
+          : DEFAULT_AUDIO_SETTINGS.sfxVolume,
+    };
+  } catch {
+    return { ...DEFAULT_AUDIO_SETTINGS };
+  }
+}
+
+function saveAudioSettings(settings: AudioSettings): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadProfileName(): string {
   if (typeof window === "undefined") return "RACER";
@@ -124,6 +161,7 @@ interface GameStoreState {
   cameraMode: CameraMode;
   quality: QualityPreset;
   mobileControls: MobileControlSettings;
+  audioSettings: AudioSettings;
   gyroPermission: GyroPermissionState;
   showPhysicsDebug: boolean;
   showChecklistDrawer: boolean;
@@ -163,6 +201,8 @@ interface GameStoreState {
   cycleCameraMode: () => void;
   setQuality: (quality: QualityPreset) => void;
   updateMobileControls: (partial: Partial<MobileControlSettings>) => void;
+  updateAudioSettings: (partial: Partial<AudioSettings>) => void;
+  toggleAudioMute: () => void;
   setMobileSteeringMode: (mode: MobileControlMode) => Promise<void>;
   enableGyroPermission: () => Promise<void>;
   calibrateGyro: () => void;
@@ -190,6 +230,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   cameraMode: "chase",
   quality: "high",
   mobileControls: { ...DEFAULT_MOBILE_CONTROLS },
+  audioSettings: { ...DEFAULT_AUDIO_SETTINGS },
   gyroPermission: "idle",
   showPhysicsDebug: false,
   showChecklistDrawer: false,
@@ -204,6 +245,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   hydrateRecords: () => {
     const record = simulationRuntime.hydrateRecords();
     const savedMobile = loadMobileSettings();
+    const savedAudio = loadAudioSettings();
     const savedName = loadProfileName();
     let initialGyro: GyroPermissionState = "idle";
     if (!gyroController.isSupported() || !gyroController.isSecureContext()) {
@@ -214,14 +256,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
     }
     syncEngineMobileSettings(savedMobile);
+    audioEngine.updateSettings(savedAudio);
     set({
       personalBest: record,
       mobileControls: savedMobile,
+      audioSettings: savedAudio,
       playerName: savedName,
       gyroPermission: initialGyro,
     });
   },
   setMenuMode: (menuMode) => {
+    audioEngine.playUiClick();
     if (menuMode === "race" || menuMode === "time-trial") {
       simulationRuntime.setSoloMode(menuMode);
       set({
@@ -244,10 +289,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ playerName: cleaned });
   },
   setDifficulty: (difficulty) => {
+    audioEngine.playUiClick();
     simulationRuntime.setDifficulty(difficulty);
     set({ difficulty });
   },
   selectVehicle: (id) => {
+    audioEngine.playUiClick();
     simulationRuntime.setVehicle(id);
     if (get().isOnline && get().phase === "lobby") {
       multiplayerClient.sendSelectVehicle(id);
@@ -452,18 +499,38 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       raceSummary,
       personalBest: simulationRuntime.personalBest,
     }),
-  cycleCameraMode: () =>
+  cycleCameraMode: () => {
+    audioEngine.playUiClick();
     set((state) => {
       const idx = CAMERA_ORDER.indexOf(state.cameraMode);
       const next = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length] ?? "chase";
       return { cameraMode: next };
-    }),
+    });
+  },
   setQuality: (quality) => set({ quality }),
   updateMobileControls: (partial) => {
     const next: MobileControlSettings = { ...get().mobileControls, ...partial };
     saveMobileSettings(next);
     syncEngineMobileSettings(next);
     set({ mobileControls: next });
+  },
+  updateAudioSettings: (partial) => {
+    const next: AudioSettings = { ...get().audioSettings, ...partial };
+    saveAudioSettings(next);
+    audioEngine.unlock();
+    audioEngine.updateSettings(next);
+    set({ audioSettings: next });
+  },
+  toggleAudioMute: () => {
+    const prev = get().audioSettings;
+    const next: AudioSettings = { ...prev, muted: !prev.muted };
+    saveAudioSettings(next);
+    audioEngine.unlock();
+    audioEngine.updateSettings(next);
+    if (!next.muted) {
+      audioEngine.playUiClick();
+    }
+    set({ audioSettings: next });
   },
   setMobileSteeringMode: async (mode) => {
     const next: MobileControlSettings = { ...get().mobileControls, steeringMode: mode };
